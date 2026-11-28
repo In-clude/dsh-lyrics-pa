@@ -1,0 +1,348 @@
+/**
+ * dsh-lyrics — browser half, ui: the React surface — composer-dock presence, settings section, and section icon.
+ *
+ * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
+ * the generated root client.js. Imports must be relative `./x.js` files or `react`.
+ */
+
+import * as React from 'react'
+import { DICT } from './dict.js'
+import { normalizeSettings } from './settings.js'
+import { VoiceEngine } from './engine.js'
+import { useStore } from './store.js'
+
+const h = React.createElement
+
+export function initialSnapshot() {
+  return {
+    phase: 'off',
+    enabled: false,
+    error: '',
+    notice: '',
+    level: 0,
+    running: false,
+    pending: 0,
+    status: null,
+    engines: { asr: 'none', tts: 'system' },
+    settings: normalizeSettings(undefined),
+    latency: { asr: 0, firstText: 0, firstSpeech: 0 },
+    selftest: null,
+    fallback: false,
+    speaking: false,
+    interrupted: false,
+  }
+}
+
+const STYLE = `
+  .lyrics-root { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
+  .lyrics-bar { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+  .lyrics-orb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: 50%; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-brand-primary); cursor: pointer; transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease; }
+  .lyrics-orb:hover { border-color: var(--dsw-alias-border-l2); }
+  .lyrics-orb[data-active="true"] { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); }
+  .lyrics-orb[data-phase="speaking"] { animation: lyrics-breathe 2.6s ease-in-out infinite; }
+  .lyrics-orb[data-phase="requesting"], .lyrics-orb[data-phase="arming"], .lyrics-orb[data-phase="transcribing"] { animation: lyrics-pulse 1.4s ease-in-out infinite; }
+  .lyrics-wave { display: inline-flex; align-items: center; gap: 2px; height: 12px; }
+  .lyrics-wave span { display: block; width: 2px; border-radius: 1px; background: currentColor; opacity: .7; transition: height 120ms linear; }
+  .lyrics-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); }
+  .lyrics-status { color: var(--dsw-alias-label-primary); white-space: nowrap; }
+  .lyrics-meta { color: var(--dsw-alias-label-secondary); opacity: .8; white-space: nowrap; }
+  .lyrics-level { width: 54px; height: 3px; border-radius: 2px; overflow: hidden; background: var(--dsw-alias-border-l1); }
+  .lyrics-level i { display: block; height: 100%; background: var(--dsw-alias-brand-primary); transform-origin: left center; transition: transform 120ms linear; }
+  .lyrics-spacer { flex: 1; }
+  .lyrics-action { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; min-width: 28px; min-height: 28px; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+  .lyrics-action-text { min-width: 0; width: auto; }
+  .lyrics-action:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+  .lyrics-action:disabled { opacity: .45; cursor: default; }
+  .lyrics-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 14px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); max-height: 42vh; overflow: auto; }
+  .lyrics-panel-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-primary); }
+  .lyrics-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 16px; padding: 2px 0 10px; }
+  .lyrics-settings-head { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; color: var(--dsw-alias-label-primary); }
+  .lyrics-field { display: flex; flex-direction: column; gap: 3px; }
+  .lyrics-field > span { color: var(--dsw-alias-label-secondary); }
+  .lyrics-field select, .lyrics-field input[type="range"] { width: 100%; }
+  .lyrics-field select { border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 3px 6px; font-size: 12px; }
+  .lyrics-check { display: flex; align-items: center; gap: 6px; flex-direction: row; }
+  .lyrics-note { grid-column: 1 / -1; color: var(--dsw-alias-label-secondary); opacity: .75; font-size: 11px; }
+  .lyrics-buttons { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lyrics-button { border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); border-radius: 7px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+  .lyrics-button:hover { border-color: var(--dsw-alias-border-l2); }
+  .lyrics-alert { color: var(--dsw-alias-state-error-primary); }
+  .lyrics-hint { color: var(--dsw-alias-label-secondary); opacity: .8; }
+  @keyframes lyrics-breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.9); opacity: .65; } }
+  @keyframes lyrics-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+  @media (prefers-reduced-motion: reduce) {
+    .lyrics-orb, .lyrics-orb[data-phase] { animation: none; }
+  }
+`
+
+function options(values, translate) {
+  return values.map(value => h('option', { key: value, value }, translate(value)))
+}
+
+export function LyricsPresence(props) {
+  const { sessionId, inputActions, useChat, useSession, t } = props
+  const [snap, setSnap] = React.useState(initialSnapshot)
+  const engineRef = React.useRef(null)
+  const partial = useChat(snapshot => snapshot.legacy.partial)
+  const nodes = useChat(snapshot => snapshot.legacy.nodes)
+  const running = useSession(snapshot => snapshot.running)
+  const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
+  const translate = React.useCallback((key) => (typeof t === 'function' ? t(key) : (DICT.zh[key] ?? key)), [t])
+  const translateRef = React.useRef(translate)
+  translateRef.current = translate
+
+  React.useEffect(() => {
+    const engine = new VoiceEngine({
+      sessionId,
+      store: props.store,
+      actions: {
+        hasSpeech: props.hasSpeech,
+        transcribeLocal: props.transcribeLocal,
+        setVoiceMode: props.setVoiceMode,
+        refreshStatus: props.refreshStatus,
+      },
+      translate: (key) => translateRef.current(key),
+      submitText: (text) => {
+        inputActions.setDraft(text)
+        inputActions.submit()
+      },
+      onState: (next) => { setSnap(next) },
+    })
+    engineRef.current = engine
+    engine.init({ partial, nodes })
+    void engine.cleanupStaleMode()
+    const unsubscribe = props.onConnectionReset?.(() => { void engineRef.current?.rearm() })
+    return () => {
+      unsubscribe?.()
+      engineRef.current = null
+      void engine.destroy()
+    }
+    // The presence owns one engine per Session; chat updates are synced below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId])
+
+  React.useEffect(() => {
+    engineRef.current?.onSession({ running, pending })
+  }, [running, pending])
+
+  React.useEffect(() => {
+    engineRef.current?.onChat({ partial, nodes })
+  }, [partial, nodes])
+
+  React.useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) void engineRef.current?.suspend()
+      else void engineRef.current?.resume()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+
+  React.useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === 'Escape') engineRef.current?.stopSpeaking()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
+  const phase = snap.phase
+  const active = snap.enabled
+  const phaseLabel = translate('phase.' + phase)
+  const badge = running ? (pending > 0 ? translate('badge.queued') : translate('badge.thinking')) : ''
+  const orbLabel = !active ? translate('startLabel') : (phase === 'idle' ? translate('continue') : translate('close'))
+
+  const toggle = () => {
+    const engine = engineRef.current
+    if (engine === null) return
+    if (!active) { void engine.enable(); return }
+    if (phase === 'idle') { void engine.resume(); return }
+    void engine.disable()
+  }
+
+  return h('div', { className: 'lyrics-root' },
+    h('div', { className: 'lyrics-bar' },
+      h('button', {
+        type: 'button',
+        className: 'lyrics-orb',
+        'data-active': String(active),
+        'data-phase': phase,
+        'aria-pressed': active,
+        'aria-label': orbLabel,
+        title: orbLabel,
+        onClick: toggle,
+      }, h('span', { className: 'lyrics-wave' },
+        h('span', { style: { height: 4 + Math.round(snap.level * 8) } }),
+        h('span', { style: { height: 8 + Math.round(snap.level * 4) } }),
+        h('span', { style: { height: 5 + Math.round(snap.level * 6) } }),
+      )),
+      active
+        ? h('span', { className: 'lyrics-status', role: 'status', 'aria-live': 'polite' }, phaseLabel)
+        : h('span', { className: 'lyrics-status' }, translate('open')),
+      active ? null : h('span', { className: 'lyrics-meta' }, translate('tagline')),
+      active ? h('span', { className: 'lyrics-level', 'aria-hidden': 'true' }, h('i', { style: { transform: `scaleX(${snap.level})` } })) : null,
+      badge !== '' ? h('span', { className: 'lyrics-meta' }, badge) : null,
+      h('span', { className: 'lyrics-spacer' }),
+      snap.speaking ? h('button', {
+        type: 'button',
+        className: 'lyrics-action',
+        'aria-label': translate('stopSpeaking'),
+        title: translate('stopSpeaking'),
+        onClick: () => engineRef.current?.stopSpeaking(),
+      }, '■') : null,
+      snap.interrupted ? h('button', {
+        type: 'button',
+        className: 'lyrics-action lyrics-action-text',
+        onClick: () => engineRef.current?.resumeSpeaking(),
+      }, translate('resumeSpeaking')) : null,
+    ),
+    snap.error !== '' ? h('div', { className: 'lyrics-alert', role: 'alert' }, snap.error) : null,
+    snap.notice !== '' ? h('div', { className: 'lyrics-hint' }, snap.notice) : null,
+  )
+}
+export function injectStyles() {
+  if (typeof document === 'undefined' || document.getElementById('dsh-lyrics-style') !== null) return () => {}
+  const element = document.createElement('style')
+  element.id = 'dsh-lyrics-style'
+  element.textContent = STYLE
+  document.head.appendChild(element)
+  return () => { element.remove() }
+}
+export function LyricsSectionIcon(props) {
+  const size = Number(props.size) > 0 ? Number(props.size) : 18
+  return h('svg', {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    'aria-hidden': 'true',
+  },
+  h('circle', { cx: 12, cy: 12, r: 9, opacity: 0.5 }),
+  h('path', { d: 'M8.4 13.4v-2.8M12 15.2V8.8M15.6 13.4v-2.8', strokeLinecap: 'round' }))
+}
+
+export function LyricsSettings(props) {
+  const snap = useStore(props.store)
+  const settings = snap.settings
+  const [voices, setVoices] = React.useState([])
+  const translate = React.useCallback((key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)), [props.t])
+
+  React.useEffect(() => {
+    void props.refreshStatus('')
+    // The settings page has no Session; the host reports the default route.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  React.useEffect(() => {
+    const update = () => {
+      try { setVoices(window.speechSynthesis?.getVoices?.() ?? []) } catch (_unavailable) { setVoices([]) }
+    }
+    update()
+    if (typeof window !== 'undefined' && window.speechSynthesis !== undefined) {
+      window.speechSynthesis.addEventListener?.('voiceschanged', update)
+      return () => window.speechSynthesis?.removeEventListener?.('voiceschanged', update)
+    }
+    return undefined
+  }, [])
+
+  const update = (patch) => props.updateSettings(patch)
+  const systemVoices = voices.filter((voice) => {
+    if (typeof voice.lang !== 'string') return false
+    const wanted = settings.language === 'auto' || settings.language === 'yue' ? 'zh' : settings.language
+    return voice.lang.toLowerCase().startsWith(wanted)
+  })
+  const onlineReason = snap.status?.tts?.deepseek?.reason
+  const onlineState = snap.status === null
+    ? '—'
+    : (snap.status.tts.deepseek.available
+        ? translate('settings.onlineReady')
+        : translate('settings.onlineMissing') + (onlineReason === 'no-credential'
+            ? '（' + translate('settings.noCredential') + '）'
+            : (onlineReason === 'account-token-rejected' ? '（' + translate('settings.accountRejected') + '）' : '')))
+  const localState = snap.status === null
+    ? '—'
+    : (snap.status.local.sensevoice ? translate('settings.localReady') : translate('settings.localMissing'))
+
+  return h('div', { className: 'lyrics-settings' },
+    h('div', { className: 'lyrics-settings-head' },
+      h('strong', null, translate('settings.title')),
+      h('span', { className: 'lyrics-meta' }, onlineState + ' · ' + localState),
+    ),
+    h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.asr')),
+      h('select', {
+        value: settings.asrEngine,
+        onChange: (event) => update({ asrEngine: event.target.value }),
+      }, options(['auto', 'deepseek', 'sensevoice'], (value) => translate(value === 'auto' ? 'settings.auto' : (value === 'deepseek' ? 'settings.deepseek' : 'settings.sensevoice')))),
+    ),
+    h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.tts')),
+      h('select', {
+        value: settings.ttsEngine,
+        onChange: (event) => update({ ttsEngine: event.target.value }),
+      }, options(['auto', 'deepseek', 'system'], (value) => translate(value === 'auto' ? 'settings.auto' : (value === 'deepseek' ? 'settings.deepseek' : 'settings.system')))),
+    ),
+    h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.voice')),
+      h('select', {
+        value: settings.deepseekVoice,
+        onChange: (event) => update({ deepseekVoice: event.target.value }),
+      }, options(['stella', 'tide'], (value) => translate(value === 'stella' ? 'settings.stella' : 'settings.tide'))),
+    ),
+    h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.systemVoice')),
+      h('select', {
+        value: settings.systemVoice,
+        onChange: (event) => update({ systemVoice: event.target.value }),
+      },
+      h('option', { value: '' }, translate('settings.systemVoiceAuto')),
+      systemVoices.map(voice => h('option', { key: voice.voiceURI, value: voice.voiceURI }, voice.name)),
+      ),
+    ),
+    h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.rate') + ' ' + settings.rate.toFixed(2)),
+      h('input', {
+        type: 'range', min: '0.8', max: '1.3', step: '0.05',
+        value: String(settings.rate),
+        onChange: (event) => update({ rate: Number(event.target.value) }),
+      }),
+    ),
+    h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.language')),
+      h('select', {
+        value: settings.language,
+        onChange: (event) => update({ language: event.target.value }),
+      }, options(['auto', 'zh', 'en', 'yue', 'ja', 'ko'], (value) => translate('settings.lang.' + value))),
+    ),
+    h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.speakMode')),
+      h('select', {
+        value: settings.speakMode,
+        onChange: (event) => update({ speakMode: event.target.value }),
+      }, options(['stream', 'final'], (value) => translate(value === 'stream' ? 'settings.stream' : 'settings.final'))),
+    ),
+    h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.sensitivity')),
+      h('select', {
+        value: settings.bargeSensitivity,
+        onChange: (event) => update({ bargeSensitivity: event.target.value }),
+      }, options(['low', 'medium', 'high'], (value) => translate(value === 'low' ? 'settings.low' : (value === 'high' ? 'settings.high' : 'settings.medium')))),
+    ),
+    h('label', { className: 'lyrics-field lyrics-check' },
+      h('input', { type: 'checkbox', checked: settings.bargeIn, onChange: (event) => update({ bargeIn: event.target.checked }) }),
+      h('span', null, translate('settings.bargeIn')),
+    ),
+    h('label', { className: 'lyrics-field lyrics-check' },
+      h('input', { type: 'checkbox', checked: settings.handsFree, onChange: (event) => update({ handsFree: event.target.checked }) }),
+      h('span', null, translate('settings.handsFree')),
+    ),
+    h('div', { className: 'lyrics-buttons' },
+      h('button', { type: 'button', className: 'lyrics-button', disabled: snap.selftest?.status === 'running', onClick: () => void props.runSelfTest() }, snap.selftest?.status === 'running' ? translate('settings.testing') : translate('settings.selftest')),
+      h('button', { type: 'button', className: 'lyrics-button', onClick: () => void props.refreshStatus('') }, translate('settings.refresh')),
+    ),
+    snap.selftest?.status === 'ok' ? h('div', { className: 'lyrics-note' }, translate('settings.selftestOk') + '：' + snap.selftest.text + '（' + snap.selftest.latencyMs + 'ms）') : null,
+    snap.selftest?.status === 'error' ? h('div', { className: 'lyrics-alert' }, translate('settings.selftestFail') + '：' + snap.selftest.message) : null,
+    h('div', { className: 'lyrics-note' }, translate('settings.selftestCost')),
+    h('div', { className: 'lyrics-note' },
+      translate('settings.latency') + '：ASR ' + snap.latency.asr + 'ms · '
+      + translate('settings.firstText') + ' ' + snap.latency.firstText + 'ms · '
+      + translate('settings.firstAudio') + ' ' + snap.latency.firstSpeech + 'ms',
+    ),
+    h('div', { className: 'lyrics-note' }, translate('settings.note')),
+    h('div', { className: 'lyrics-note' }, translate('settings.billing')),
+  )
+}

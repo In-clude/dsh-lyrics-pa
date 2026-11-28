@@ -55,10 +55,13 @@
 
 ## 开发
 
+客户端源码在 `client/`（按职责拆成 dict / format / settings / audio / speaker / engine / store / ui / actions / index 十个模块）。DSH 只接受单文件客户端产物，所以根目录的 `client.js` 是**生成物**，不要手改：
+
 ```bash
+node scripts/build-client.mjs   # 由 client/*.js 生成 client.js
 node --check index.js
 node --check client.js
-node --test
+node --test                     # 会先重建 client.js
 ```
 
-宿主 `index.js` 不引入任何 npm 依赖（只用 Node 全局 `fetch` / `FormData` / `Blob`），客户端 `client.js` 只通过模块表使用 `react`。适配 DSH `0.2.2-rc.5`（`connection.fetch`、`systemPrompt.section`、`remote.commands` 等实验性/内部接口可能随版本变化）。
+构建脚本只用 Node 内置模块（`node:vm` 做语法校验），没有 npm 依赖；它接受的语法只有相对 import、`react` 模块表入口，以及 `export function / class / const`。宿主 `index.js` 同样不引入任何 npm 依赖（只用 Node 全局 `fetch` / `FormData` / `Blob`）。适配 DSH `0.2.2-rc.5`（`connection.fetch`、`systemPrompt.section`、`remote.commands` 等实验性/内部接口可能随版本变化）。

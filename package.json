@@ -13,11 +13,18 @@
   "files": [
     "index.js",
     "client.js",
+    "client",
+    "scripts",
     "cordis.patch.yml",
     "README.md",
     "locale/*.json",
     "icon.svg"
   ],
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "check": "node --check index.js && node --check client.js",
+    "test": "node --test"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

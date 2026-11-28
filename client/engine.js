@@ -1,0 +1,686 @@
+/**
+ * dsh-lyrics — browser half, engine: one state machine per Session that wires capture, recognition, the speech gate,
+ * barge-in, and the host voice-mode command.
+ *
+ * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
+ * the generated root client.js. Imports must be relative `./x.js` files or `react`.
+ */
+
+import { DICT } from './dict.js'
+import { chooseEngines } from './settings.js'
+import { nowMs, clamp, stripForSpeech, takeSpeech, isAcknowledgement } from './format.js'
+import { VadState, Microphone, encodeWav, concatSamples, base64Of, rmsOf, median, resampleTo16k } from './audio.js'
+import { Speaker } from './speaker.js'
+
+const MODE_KEY = 'dsh.lyrics.mode.'
+const MAX_SPOKEN_CHARS = 1500
+const VOICE_FALLBACK = '（语音模式：请用简短口语回答，通常 1–3 句。）'
+export class VoiceEngine {
+  constructor(options) {
+    this.actions = options.actions
+    this.sessionId = options.sessionId
+    this.submitText = options.submitText
+    this.onState = options.onState
+    this.translate = typeof options.translate === 'function'
+      ? options.translate
+      : (key) => DICT.zh[key] ?? key
+    this.store = options.store
+    const initial = this.store.getSnapshot()
+    this.settings = initial.settings
+    this.phase = 'off'
+    this.enabled = false
+    this.error = ''
+    this.notice = ''
+    this.level = 0
+    this.running = false
+    this.pending = 0
+    this.status = initial.status
+    this.engines = { asr: 'none', tts: 'system' }
+    this.latency = initial.latency
+    this.selftest = initial.selftest
+    this.fallback = false
+    this.chat = { partial: undefined, nodes: [] }
+    this.epochTurn = 0
+    this.spoken = new Map()
+    this.truncated = new Set()
+    this.suppressed = new Set()
+    this.deferred = []
+    this.ring = []
+    this.utterance = []
+    this.captureRate = 16000
+    this.noiseFloorValue = 0.008
+    this.modeArmed = false
+    this.previewSpeaker = undefined
+    this.turnStartedAt = 0
+    this.vad = new VadState({})
+    this.noiseFrames = []
+    this.calibratingUntil = 0
+    this.calibrating = false
+    this.levelAt = 0
+    this.lastLevelAt = 0
+    this.speechStartedAt = 0
+    this.playbackBaseline = 0
+    this.playbackStartedAt = 0
+    this.bargeFrames = 0
+    this.frameMs = 64
+    this.mic = undefined
+    this.abort = new AbortController()
+    this.speaker = new Speaker({
+      engine: this.engines.tts,
+      getSettings: () => this.settings,
+      fetchSpeech: (text) => this.fetchSpeech(text),
+      onActive: (active) => { this.onSpeakerActive(active) },
+      onError: (error) => { this.onSpeakerError(error) },
+    })
+    this.destroyed = false
+    this.generation = 0
+    this.suspended = false
+    this.needsCalibration = true
+    this.unsubscribeStore = this.store.subscribe(() => {
+      const next = this.store.getSnapshot()
+      const previous = this.settings
+      this.settings = next.settings
+      this.status = next.status
+      this.selftest = next.selftest
+      this.latency = next.latency
+      if (previous.ttsEngine !== next.settings.ttsEngine || previous.asrEngine !== next.settings.asrEngine) {
+        this.engines = chooseEngines(this.settings, this.status, this.actions.hasSpeech())
+        this.speaker.setEngine(this.engines.tts)
+      }
+      this.emit()
+    })
+  }
+
+  init(chat) {
+    this.applyChat(chat)
+    this.epochTurn = this.maxTurn()
+    this.emit()
+    void this.actions.refreshStatus(this.sessionId)
+  }
+
+  async refreshStatus() {
+    await this.actions.refreshStatus(this.sessionId)
+  }
+
+  snapshot() {
+    return {
+      phase: this.phase,
+      enabled: this.enabled,
+      error: this.error,
+      notice: this.notice,
+      level: this.level,
+      running: this.running,
+      pending: this.pending,
+      status: this.status,
+      engines: this.engines,
+      settings: this.settings,
+      latency: this.latency,
+      selftest: this.selftest,
+      fallback: this.fallback,
+      speaking: this.speaker.busy || this.speaker.paused,
+      interrupted: this.speaker.paused,
+    }
+  }
+
+  emit() {
+    if (this.destroyed) return
+    this.onState(this.snapshot())
+  }
+
+  emitLevel() {
+    const stamp = nowMs()
+    if (stamp - this.lastLevelAt < 100) return
+    this.lastLevelAt = stamp
+    this.emit()
+  }
+
+  setPhase(phase, options) {
+    const changed = this.phase !== phase
+    this.phase = phase
+    if (options?.error !== undefined) this.error = options.error
+    if (options?.notice !== undefined) this.notice = options.notice
+    if (changed && phase === 'listening' && this.needsCalibration) this.beginCalibration()
+    if (changed && phase === 'speaking') this.beginPlaybackBaseline()
+    this.emit()
+    if (changed && (phase === 'listening' || phase === 'idle')) this.flushDeferred()
+  }
+
+  flushDeferred() {
+    if (this.deferred.length === 0) return
+    if (this.phase === 'speech' || this.phase === 'transcribing' || this.phase === 'submitting'
+      || this.phase === 'off' || this.phase === 'error' || this.phase === 'paused') return
+    const pending = this.deferred
+    this.deferred = []
+    for (const sentence of pending) this.speaker.enqueue(sentence)
+  }
+
+  async enable() {
+    if (this.enabled || this.phase === 'requesting' || this.phase === 'arming') return
+    this.enabled = true
+    this.error = ''
+    this.notice = ''
+    this.fallback = false
+    this.generation += 1
+    this.abort = new AbortController()
+    this.setPhase('requesting')
+    this.status = await this.actions.refreshStatus(this.sessionId)
+    if (this.status === null) this.notice = this.t('error.status')
+    this.engines = chooseEngines(this.settings, this.status, this.actions.hasSpeech())
+    this.speaker.setEngine(this.engines.tts)
+    if (this.engines.asr === 'none') {
+      this.fail(this.t('error.noEngine'))
+      return
+    }
+    try {
+      await this.startMicrophone()
+    } catch (error) {
+      this.fail(this.microphoneError(error))
+      return
+    }
+    this.captureRate = this.mic?.sampleRate ?? 16000
+    this.setPhase('arming')
+    const mode = await this.actions.setVoiceMode(this.sessionId, true)
+    if (!mode.ok) {
+      this.fallback = true
+      this.notice = this.t('notice.modeFallback') + (mode.reason ? '（' + mode.reason + '）' : '')
+    }
+    this.modeArmed = mode.ok
+    try { window.localStorage.setItem(MODE_KEY + this.sessionId, '1') } catch (_unavailable) { /* noop */ }
+    this.epochTurn = this.maxTurn()
+    this.setPhase('listening')
+  }
+
+  async disable() {
+    this.enabled = false
+    this.generation += 1
+    try { this.abort.abort() } catch (_unavailable) { /* noop */ }
+    this.speaker.stop()
+    await this.stopMicrophone()
+    this.clearModeMarker()
+    this.spoken.clear()
+    this.truncated.clear()
+    this.suppressed.clear()
+    this.deferred = []
+    this.setPhase('off')
+    if (this.modeArmed) await this.actions.setVoiceMode(this.sessionId, false)
+    this.modeArmed = false
+  }
+
+  fail(message) {
+    this.enabled = false
+    this.error = message
+    this.notice = ''
+    this.setPhase('error', { error: message })
+    void this.stopMicrophone()
+    if (this.modeArmed) void this.actions.setVoiceMode(this.sessionId, false)
+    this.modeArmed = false
+    this.clearModeMarker()
+  }
+
+  t(key) {
+    return this.translate(key)
+  }
+
+  async startMicrophone() {
+    if (this.mic !== undefined) return
+    this.mic = new Microphone({
+      onFrame: (samples, rate) => { this.onFrame(samples, rate) },
+      onLost: () => {
+        if (!this.enabled) return
+        this.notice = this.t('error.device')
+        void this.disable()
+      },
+    })
+    await this.mic.start()
+  }
+
+  async stopMicrophone() {
+    const mic = this.mic
+    this.mic = undefined
+    if (mic !== undefined) await mic.stop()
+  }
+
+  microphoneError(error) {
+    switch (error?.kind) {
+      case 'permission': return this.t('error.micPermission')
+      case 'missing': return this.t('error.device')
+      case 'unavailable': return this.t('error.micMissing')
+      default: return this.t('error.mic')
+    }
+  }
+
+  clearModeMarker() {
+    try { window.localStorage.removeItem(MODE_KEY + this.sessionId) } catch (_unavailable) { /* noop */ }
+  }
+
+  /** Remove a stale host-side voice mode left by an unclean page exit. */
+  async cleanupStaleMode() {
+    let stale = false
+    try { stale = window.localStorage.getItem(MODE_KEY + this.sessionId) === '1' } catch (_unavailable) { stale = false }
+    if (!stale) return
+    this.clearModeMarker()
+    await this.actions.setVoiceMode(this.sessionId, false)
+  }
+
+  beginCalibration() {
+    this.needsCalibration = true
+    this.calibrating = true
+    this.calibratingUntil = nowMs() + 400
+    this.noiseFrames = []
+  }
+
+  beginPlaybackBaseline() {
+    this.playbackStartedAt = nowMs()
+    this.playbackBaseline = 0
+    this.bargeFrames = 0
+    this.level = 0
+    this.emit()
+  }
+
+  threshold() {
+    const floor = clamp(this.noiseFloor() * 3, 0.012, 0.08)
+    return floor
+  }
+
+  noiseFloor() {
+    return this.noiseFloorValue ?? 0.008
+  }
+
+  onFrame(samples, sampleRate) {
+    const rms = rmsOf(samples)
+    const stamp = nowMs()
+    this.frameMs = samples.length / sampleRate * 1000
+    this.level = clamp(rms / 0.12, 0, 1)
+    this.emitLevel()
+
+    this.ring.push(samples)
+    if (this.ring.length > 8) this.ring.shift()
+
+    if (!this.enabled) return
+
+    if (this.calibrating) {
+      this.noiseFrames.push(rms)
+      if (stamp >= this.calibratingUntil) {
+        this.calibrating = false
+        this.needsCalibration = false
+        this.noiseFloorValue = median(this.noiseFrames)
+        this.vad.reset(this.threshold())
+      }
+      return
+    }
+
+    if (this.phase === 'speaking') {
+      this.detectBargeIn(rms, stamp)
+      return
+    }
+
+    if (this.phase === 'listening') {
+      if (rms < this.threshold()) {
+        this.noiseFloorValue = (this.noiseFloorValue ?? 0.008) * 0.995 + rms * 0.005
+        this.vad.setThreshold(this.threshold())
+      }
+      const event = this.vad.push(rms, stamp, this.frameMs)
+      if (event === 'start') this.beginUtterance(false)
+      return
+    }
+
+    if (this.phase === 'speech') {
+      this.utterance.push(samples)
+      const event = this.vad.push(rms, stamp, this.frameMs)
+      if (event === 'end') void this.finishUtterance()
+    }
+  }
+
+  detectBargeIn(rms, stamp) {
+    if (!this.settings.bargeIn) return
+    const elapsed = stamp - this.playbackStartedAt
+    if (elapsed < 250) {
+      this.playbackBaseline = Math.max(this.playbackBaseline * 0.8, rms * 0.2)
+      return
+    }
+    if (elapsed < 300) {
+      this.playbackBaseline = Math.max(this.playbackBaseline, rms)
+      return
+    }
+    const factor = this.settings.bargeSensitivity === 'low' ? 2.0 : (this.settings.bargeSensitivity === 'high' ? 1.3 : 1.6)
+    const gate = Math.max(this.threshold(), this.playbackBaseline * factor)
+    if (rms > gate) {
+      this.bargeFrames += 1
+      if (this.bargeFrames >= 3) {
+        this.bargeFrames = 0
+        this.speaker.pause()
+        this.beginUtterance(true)
+      }
+    } else {
+      this.bargeFrames = 0
+    }
+  }
+
+  beginUtterance(withRing) {
+    const preroll = withRing ? 5 : 2
+    this.utterance = this.ring.slice(-preroll).map(chunk => chunk.slice())
+    this.captureRate = this.mic?.sampleRate ?? 16000
+    this.vad.reset(this.threshold())
+    this.vad.active = true
+    this.vad.startedAt = nowMs()
+    this.vad.silenceElapsed = 0
+    this.speechStartedAt = nowMs()
+    this.setPhase('speech')
+  }
+
+  async finishUtterance() {
+    const chunks = this.utterance
+    this.utterance = []
+    const generation = this.generation
+    const wasPaused = this.speaker.paused
+    this.setPhase('transcribing')
+    const started = nowMs()
+    let text = ''
+    try {
+      const samples = concatSamples(chunks)
+      const resampled = await resampleTo16k(samples, this.captureRate)
+      const wav = encodeWav(resampled, 16000)
+      text = await this.transcribe(wav)
+    } catch (error) {
+      if (generation !== this.generation) return
+      this.notice = this.t('error.asr') + '：' + this.describe(error)
+      this.error = ''
+      this.setPhase('listening')
+      if (this.speaker.paused) this.speaker.resume()
+      return
+    }
+    if (generation !== this.generation) return
+    this.setLatency({ asr: Math.round(nowMs() - started) })
+    const value = String(text ?? '').trim()
+    if (value === '') {
+      this.notice = this.t('notice.empty')
+      this.setPhase(this.speaker.paused ? 'speaking' : 'listening')
+      if (this.speaker.paused) this.speaker.resume()
+      return
+    }
+    if (isAcknowledgement(value) && wasPaused) {
+      this.notice = ''
+      this.setPhase('speaking')
+      this.speaker.resume()
+      return
+    }
+    if (wasPaused) {
+      const interrupted = this.chat.partial?.turn
+      if (Number.isFinite(interrupted)) this.suppressed.add(interrupted)
+    }
+    this.speaker.stop()
+    this.submit(value)
+  }
+
+  submit(text) {
+    const payload = this.fallback ? `${text}\n\n${VOICE_FALLBACK}` : text
+    let failed = false
+    try {
+      this.submitText(payload)
+    } catch (error) {
+      failed = true
+      this.notice = this.t('error.asr') + '：' + this.describe(error)
+    }
+    this.turnStartedAt = nowMs()
+    this.setLatency({ firstText: 0, firstSpeech: 0 })
+    if (!failed) this.notice = this.running ? this.t('notice.queued') : ''
+    this.setPhase('listening')
+  }
+
+  async transcribe(wav) {
+    if (this.engines.asr === 'deepseek') {
+      const response = await fetch('/api/lyrics/asr?language=' + encodeURIComponent(this.settings.language), {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/wav' },
+        body: wav,
+        signal: this.abort.signal,
+      })
+      if (!response.ok) {
+        const body = await response.json().catch(() => undefined)
+        throw new Error(body?.error?.message ?? `ASR HTTP ${response.status}`)
+      }
+      const payload = await response.json()
+      return String(payload?.text ?? '')
+    }
+    if (this.engines.asr === 'sensevoice') {
+      const result = await this.actions.transcribeLocal(base64Of(wav), this.settings.language, this.abort.signal)
+      return String(result?.text ?? '')
+    }
+    throw new Error('没有可用的语音识别引擎')
+  }
+
+  async fetchSpeech(text) {
+    const response = await fetch('/api/lyrics/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voiceId: this.settings.deepseekVoice }),
+      signal: this.abort.signal,
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => undefined)
+      const error = new Error(body?.error?.message ?? `TTS HTTP ${response.status}`)
+      error.code = body?.error?.code
+      throw error
+    }
+    return await response.blob()
+  }
+
+  describe(error) {
+    const message = error !== null && typeof error === 'object' && 'message' in error ? error.message : String(error)
+    if (message === 'undefined') return 'unknown'
+    if (/Failed to fetch|NetworkError|fetch failed|network/i.test(message)) return this.t('error.network')
+    if (/HTTP 401|HTTP 403|auth|凭据|credential/i.test(message)) return this.t('error.auth')
+    return message
+  }
+
+  onSpeakerActive(active) {
+    if (active) {
+      if (this.turnStartedAt > 0 && this.latency.firstSpeech === 0) {
+        this.setLatency({ firstSpeech: Math.round(nowMs() - this.turnStartedAt) })
+      }
+      if (this.phase === 'listening') this.setPhase('speaking')
+      return
+    }
+    if (this.phase !== 'speaking') return
+    if (this.settings.handsFree) {
+      this.setPhase('listening')
+      return
+    }
+    void this.stopMicrophone()
+    this.setPhase('idle')
+  }
+
+  onSpeakerError(error) {
+    const message = this.describe(error)
+    if (message === 'TTS_BLOCKED') {
+      this.notice = this.t('notice.ttsBlocked')
+      this.emit()
+      return
+    }
+    if (this.settings.ttsEngine !== 'system' && this.engines.tts === 'deepseek') {
+      this.engines = { ...this.engines, tts: 'system' }
+      this.speaker.setEngine('system')
+      this.notice = this.t('error.tts')
+      this.emit()
+    }
+  }
+
+  applyChat(chat) {
+    if (chat !== undefined) this.chat = chat
+  }
+
+  maxTurn() {
+    const nodes = Array.isArray(this.chat?.nodes) ? this.chat.nodes : []
+    let max = 0
+    for (const node of nodes) if (Number.isFinite(node?.turn) && node.turn > max) max = node.turn
+    if (Number.isFinite(this.chat?.partial?.turn) && this.chat.partial.turn > max) max = this.chat.partial.turn
+    return max
+  }
+
+  assistantText(blocks) {
+    if (!Array.isArray(blocks)) return ''
+    let out = ''
+    for (const block of blocks) {
+      if (block?.kind === 'text' && typeof block.text === 'string') out += block.text + '\n'
+    }
+    return out
+  }
+
+  onChat(chat) {
+    this.applyChat(chat)
+    if (!this.enabled || this.suspended) return
+    if (this.epochTurn === 0 && this.maxTurn() > 0) this.epochTurn = this.maxTurn()
+    const partial = this.chat.partial
+    const nodes = Array.isArray(this.chat.nodes) ? this.chat.nodes.slice(-60) : []
+    if (this.settings.speakMode !== 'final') {
+      for (const node of nodes) {
+        if (node?.kind !== 'assistant') continue
+        if (!Number.isFinite(node.turn) || node.turn <= this.epochTurn) continue
+        if (partial && node.turn === partial.turn && node.step === partial.step) continue
+        this.speakDelta(`${node.turn}:${node.step}`, this.assistantText(node.blocks), true)
+      }
+    }
+    if (this.settings.speakMode !== 'final' && partial !== undefined && partial !== null && partial.turn > this.epochTurn) {
+      this.speakDelta(`${partial.turn}:${partial.step}`, this.assistantText(partial.blocks), false)
+    }
+    if (this.settings.speakMode === 'final' && !this.running) {
+      const latest = new Map()
+      for (const node of nodes) {
+        if (node?.kind !== 'assistant') continue
+        if (!Number.isFinite(node.turn) || node.turn <= this.epochTurn) continue
+        const current = latest.get(node.turn)
+        if (current === undefined || node.step > current.step) latest.set(node.turn, node)
+      }
+      for (const node of latest.values()) this.speakDelta(`${node.turn}:${node.step}`, this.assistantText(node.blocks), true)
+    }
+  }
+
+  speakDelta(key, rawText, final) {
+    const turn = Number(key.split(':')[0])
+    if (Number.isFinite(turn) && this.suppressed.has(turn)) return
+    const cleaned = stripForSpeech(rawText)
+    if (cleaned === '') return
+    if (this.turnStartedAt > 0 && this.latency.firstText === 0) {
+      this.setLatency({ firstText: Math.round(nowMs() - this.turnStartedAt) })
+    }
+    const record = this.spoken.get(key) ?? { spoken: 0 }
+    if (cleaned.length < record.spoken) record.spoken = 0
+    if (record.spoken >= MAX_SPOKEN_CHARS) {
+      const turn = key.split(':')[0]
+      if (!this.truncated.has(turn)) {
+        this.truncated.add(turn)
+        this.enqueueSpeech(this.t('notice.truncated'))
+      }
+      return
+    }
+    const delta = cleaned.slice(record.spoken)
+    if (delta === '') return
+    const { sentences, consumed } = takeSpeech(delta, final)
+    for (const sentence of sentences) this.enqueueSpeech(sentence)
+    record.spoken = Math.min(MAX_SPOKEN_CHARS, record.spoken + consumed)
+    this.spoken.set(key, record)
+  }
+
+  enqueueSpeech(sentence) {
+    if (sentence === '') return
+    if (this.phase === 'speech' || this.phase === 'transcribing' || this.phase === 'submitting') {
+      this.deferred.push(sentence)
+      return
+    }
+    this.speaker.enqueue(sentence)
+  }
+
+  setLatency(patch) {
+    this.latency = { ...this.latency, ...patch }
+    this.store.set({ latency: this.latency })
+  }
+
+  onSession(session) {
+    const running = Boolean(session?.running)
+    const pending = Number(session?.pending ?? 0)
+    const changed = running !== this.running || pending !== this.pending
+    this.running = running
+    this.pending = pending
+    if (changed) this.emit()
+  }
+
+  async preview(text) {
+    const engines = chooseEngines(this.settings, this.status, this.actions.hasSpeech())
+    if (typeof speechSynthesis === 'undefined' && engines.tts === 'system') {
+      this.notice = this.t('notice.ttsBlocked')
+      this.emit()
+      return
+    }
+    this.previewSpeaker?.stop()
+    const speaker = new Speaker({
+      engine: engines.tts,
+      getSettings: () => this.settings,
+      fetchSpeech: (value) => this.fetchSpeech(value),
+      onActive: () => {},
+      onError: (error) => { this.notice = this.t('error.tts') + '：' + this.describe(error); this.emit() },
+    })
+    this.previewSpeaker = speaker
+    speaker.enqueue(text)
+  }
+
+  async selfTest() {
+    await this.actions.runSelfTest()
+  }
+
+  async rearm() {
+    if (!this.enabled || !this.modeArmed) return
+    await this.actions.setVoiceMode(this.sessionId, true)
+  }
+
+  async suspend() {
+    if (!this.enabled || this.suspended) return
+    this.suspended = true
+    if (this.speaker.busy) this.speaker.pause()
+    await this.stopMicrophone()
+    this.setPhase('paused')
+  }
+
+  async resume() {
+    if (!this.enabled) return
+    this.suspended = false
+    try {
+      if (this.mic === undefined) await this.startMicrophone()
+      if (this.speaker.paused) {
+        this.setPhase('speaking')
+        this.speaker.resume()
+      } else {
+        this.setPhase('listening')
+      }
+      this.onChat(this.chat)
+    } catch (error) {
+      this.fail(this.microphoneError(error))
+    }
+  }
+
+  stopSpeaking() {
+    this.speaker.stop()
+    if (this.phase === 'speaking') this.setPhase('listening')
+  }
+
+  resumeSpeaking() {
+    if (!this.speaker.paused) return
+    if (this.phase === 'speech' || this.phase === 'transcribing' || this.phase === 'submitting') return
+    this.setPhase('speaking')
+    this.speaker.resume()
+  }
+
+  async destroy() {
+    this.destroyed = true
+    this.generation += 1
+    try { this.unsubscribeStore?.() } catch (_unavailable) { /* noop */ }
+    try { this.abort.abort() } catch (_unavailable) { /* noop */ }
+    this.speaker.stop()
+    if (this.previewSpeaker !== undefined) this.previewSpeaker.stop()
+    await this.stopMicrophone()
+    this.clearModeMarker()
+    if (this.modeArmed) {
+      this.modeArmed = false
+      await this.actions.setVoiceMode(this.sessionId, false)
+    }
+  }
+}
