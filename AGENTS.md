@@ -39,7 +39,10 @@ node scripts/build-client.mjs   # client/*.js → client.js（改过客户端源
 node --check index.js
 node --check client.js
 node --test                     # 冒烟测试会先重建 client.js
+node node_modules/typescript/bin/tsc -p tsconfig.json   # 类型检查（仅客户端半）
 ```
+
+- 类型检查：`tsconfig.json` 只 `include` `client/**/*.js` 与 `client/**/*.d.ts`（`allowJs` + `checkJs` + `strict` + `noEmit`），宿主 `index.js` 与 `tests/` 不在范围内。`client/types.d.ts` 放共享 typedef，`client/react.d.ts` 是最小 ambient `react` 声明（项目不装 `@types/react`）。也可以 `npm run typecheck`。
 
 - 安装/重装插件：`plugin_manager` → `install_bundle`（target 传本仓库根目录的绝对路径），确认返回 `application: applied`。
 - 客户端源码（`client/*.js`）改动后：先重建，硬刷新页面（Ctrl+F5）；若页面仍是旧 UI，重启 DSH 以重建 client bundle。
@@ -48,7 +51,7 @@ node --test                     # 冒烟测试会先重建 client.js
 ## 改动流程
 
 1. 先读相关源文件，再做最小改动；大范围重写前先说明。
-2. 宿主与客户端分开改；客户端先 `node scripts/build-client.mjs`，改完立即跑 `node --test`。
+2. 宿主与客户端分开改；客户端先 `node scripts/build-client.mjs`，跑 `tsc -p tsconfig.json`，再跑 `node --test`。
 3. 涉及语音链路时，明确区分「已在代码/单测层验证」与「需要用户在页面上实测」；不要声称听过真实音频。
 4. 设置页的「自检 TTS → ASR」会真实计费，只由用户手动触发，不要自动跑。
 5. 改完提交 git（仓库已在 `main` 分支初始化）。

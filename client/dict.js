@@ -1,10 +1,17 @@
+// @ts-check
 /**
  * dsh-lyrics — browser half, dict: the locale namespace and both dictionaries registered through the Client locale service.
  *
  * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
  * the generated root client.js. Imports must be relative `./x.js` files or `react`.
  */
+
+/** @typedef {import('./types.js').LocaleDict} LocaleDict */
+
+/** Locale namespace this plugin registers and every slot carries. */
 export const NS = 'lyrics'
+
+/** @type {LocaleDict} */
 export const DICT = {
   zh: {
     open: '语音对话',

@@ -23,7 +23,8 @@
   "scripts": {
     "build": "node scripts/build-client.mjs",
     "check": "node --check index.js && node --check client.js",
-    "test": "node --test"
+    "test": "node --test",
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json"
   },
   "dsh": {
     "bundle": {
@@ -39,5 +40,8 @@
         "@deepseek-ai/dsh-client-ui-chat"
       ]
     }
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
   }
 }

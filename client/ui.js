@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * dsh-lyrics — browser half, ui: the React surface — composer-dock presence, settings section, and section icon.
  *
@@ -11,8 +12,45 @@ import { normalizeSettings } from './settings.js'
 import { VoiceEngine } from './engine.js'
 import { useStore } from './store.js'
 
+/** @typedef {import('./types.js').EngineActions} EngineActions */
+/** @typedef {import('./types.js').EngineStatus} EngineStatus */
+/** @typedef {import('./types.js').SettingsPatch} SettingsPatch */
+/** @typedef {import('./types.js').Snapshot} Snapshot */
+/** @typedef {import('./types.js').Store} Store */
+/** @typedef {import('./types.js').TranslateFn} TranslateFn */
+
+/**
+ * Props the composer-dock slot injects into the presence.
+ * @typedef {object} PresenceProps
+ * @property {string} sessionId
+ * @property {Store} store
+ * @property {{ setDraft: (text: string) => void, submit: () => void }} inputActions
+ * @property {(selector: (snapshot: any) => any) => any} useChat
+ * @property {(selector: (snapshot: any) => any) => any} useSession
+ * @property {TranslateFn} [t]
+ * @property {() => boolean} hasSpeech
+ * @property {EngineActions['transcribeLocal']} transcribeLocal
+ * @property {EngineActions['setVoiceMode']} setVoiceMode
+ * @property {EngineActions['refreshStatus']} refreshStatus
+ * @property {(listener: () => void) => (() => void)} [onConnectionReset]
+ */
+
+/**
+ * Props the settings-section slot injects.
+ * @typedef {object} SettingsProps
+ * @property {Store} store
+ * @property {TranslateFn} [t]
+ * @property {(sessionId: string) => Promise<EngineStatus | null>} refreshStatus
+ * @property {() => Promise<void>} runSelfTest
+ * @property {(patch: SettingsPatch) => void} updateSettings
+ */
+
 const h = React.createElement
 
+/**
+ * The idle snapshot the presence starts from.
+ * @returns {Snapshot}
+ */
 export function initialSnapshot() {
   return {
     phase: 'off',
@@ -75,10 +113,21 @@ const STYLE = `
   }
 `
 
+/**
+ * Render a list of <option> elements through the locale.
+ * @param {string[]} values
+ * @param {TranslateFn} translate
+ * @returns {any[]}
+ */
 function options(values, translate) {
   return values.map(value => h('option', { key: value, value }, translate(value)))
 }
 
+/**
+ * The composer-dock presence: one voice engine per Session plus its controls.
+ * @param {PresenceProps} props
+ * @returns {any}
+ */
 export function LyricsPresence(props) {
   const { sessionId, inputActions, useChat, useSession, t } = props
   const [snap, setSnap] = React.useState(initialSnapshot)
@@ -95,12 +144,12 @@ export function LyricsPresence(props) {
     const engine = new VoiceEngine({
       sessionId,
       store: props.store,
-      actions: {
+      actions: /** @type {EngineActions} */ ({
         hasSpeech: props.hasSpeech,
         transcribeLocal: props.transcribeLocal,
         setVoiceMode: props.setVoiceMode,
         refreshStatus: props.refreshStatus,
-      },
+      }),
       translate: (key) => translateRef.current(key),
       submitText: (text) => {
         inputActions.setDraft(text)
@@ -139,6 +188,7 @@ export function LyricsPresence(props) {
   }, [])
 
   React.useEffect(() => {
+    /** @param {KeyboardEvent} event */
     const onKey = (event) => {
       if (event.key === 'Escape') engineRef.current?.stopSpeaking()
     }
@@ -200,6 +250,10 @@ export function LyricsPresence(props) {
     snap.notice !== '' ? h('div', { className: 'lyrics-hint' }, snap.notice) : null,
   )
 }
+/**
+ * Add the plugin stylesheet once; the returned disposer removes it.
+ * @returns {() => void}
+ */
 export function injectStyles() {
   if (typeof document === 'undefined' || document.getElementById('dsh-lyrics-style') !== null) return () => {}
   const element = document.createElement('style')
@@ -208,6 +262,11 @@ export function injectStyles() {
   document.head.appendChild(element)
   return () => { element.remove() }
 }
+/**
+ * The settings-section icon: a small waveform mark.
+ * @param {{ size?: number | string }} props
+ * @returns {any}
+ */
 export function LyricsSectionIcon(props) {
   const size = Number(props.size) > 0 ? Number(props.size) : 18
   return h('svg', {
@@ -223,6 +282,11 @@ export function LyricsSectionIcon(props) {
   h('path', { d: 'M8.4 13.4v-2.8M12 15.2V8.8M15.6 13.4v-2.8', strokeLinecap: 'round' }))
 }
 
+/**
+ * The settings page: engines, voices, language, barge-in, and the self-test.
+ * @param {SettingsProps} props
+ * @returns {any}
+ */
 export function LyricsSettings(props) {
   const snap = useStore(props.store)
   const settings = snap.settings
@@ -247,8 +311,9 @@ export function LyricsSettings(props) {
     return undefined
   }, [])
 
+  /** @param {SettingsPatch} patch */
   const update = (patch) => props.updateSettings(patch)
-  const systemVoices = voices.filter((voice) => {
+  const systemVoices = voices.filter((/** @type {any} */ voice) => {
     if (typeof voice.lang !== 'string') return false
     const wanted = settings.language === 'auto' || settings.language === 'yue' ? 'zh' : settings.language
     return voice.lang.toLowerCase().startsWith(wanted)
@@ -294,7 +359,7 @@ export function LyricsSettings(props) {
         onChange: (event) => update({ systemVoice: event.target.value }),
       },
       h('option', { value: '' }, translate('settings.systemVoiceAuto')),
-      systemVoices.map(voice => h('option', { key: voice.voiceURI, value: voice.voiceURI }, voice.name)),
+      systemVoices.map((/** @type {any} */ voice) => h('option', { key: voice.voiceURI, value: voice.voiceURI }, voice.name)),
       ),
     ),
     h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.rate') + ' ' + settings.rate.toFixed(2)),

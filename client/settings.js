@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * dsh-lyrics — browser half, settings: defaults, validation, persistence, and the ASR/TTS engine choice policy.
  *
@@ -7,7 +8,14 @@
 
 import { clamp } from './format.js'
 
+/** @typedef {import('./types.js').Settings} Settings */
+/** @typedef {import('./types.js').EngineStatus} EngineStatus */
+/** @typedef {import('./types.js').EngineKind} EngineKind */
+/** @typedef {import('./types.js').EngineChoice} EngineChoice */
+
 const SETTINGS_KEY = 'dsh.lyrics.settings.v1'
+
+/** @type {Settings} */
 export const DEFAULTS = {
   asrEngine: 'auto',
   ttsEngine: 'auto',
@@ -21,6 +29,7 @@ export const DEFAULTS = {
   bargeSensitivity: 'medium',
 }
 
+/** @type {Record<string, readonly string[]>} */
 export const ALLOWED = {
   asrEngine: ['auto', 'deepseek', 'sensevoice'],
   ttsEngine: ['auto', 'deepseek', 'system'],
@@ -29,11 +38,18 @@ export const ALLOWED = {
   speakMode: ['stream', 'final'],
   bargeSensitivity: ['low', 'medium', 'high'],
 }
+
+/**
+ * Validate a stored or patched settings object, keeping known fields only.
+ * @param {unknown} raw
+ * @returns {Settings}
+ */
 export function normalizeSettings(raw) {
-  const source = raw !== null && typeof raw === 'object' ? raw : {}
+  const source = raw !== null && typeof raw === 'object' ? /** @type {Record<string, unknown>} */ (raw) : {}
   const next = { ...DEFAULTS }
+  const writable = /** @type {Record<string, unknown>} */ (next)
   for (const key of Object.keys(ALLOWED)) {
-    if (ALLOWED[key].includes(source[key])) next[key] = source[key]
+    if ((/** @type {readonly string[]} */ (ALLOWED[key])).includes(/** @type {string} */ (source[key]))) writable[key] = source[key]
   }
   if (typeof source.systemVoice === 'string') next.systemVoice = source.systemVoice
   const rate = Number(source.rate)
@@ -43,6 +59,10 @@ export function normalizeSettings(raw) {
   return next
 }
 
+/**
+ * Read the settings this browser persisted, falling back to the defaults.
+ * @returns {Settings}
+ */
 export function loadSettings() {
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY)
@@ -52,6 +72,11 @@ export function loadSettings() {
   }
 }
 
+/**
+ * Persist settings for this browser; a private-mode failure stays page-local.
+ * @param {Settings} settings
+ * @returns {void}
+ */
 export function saveSettings(settings) {
   try {
     window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
@@ -59,6 +84,14 @@ export function saveSettings(settings) {
     // Private mode or a full store: settings stay for this page only.
   }
 }
+
+/**
+ * Pick the ASR/TTS engines to attempt, preferring DeepSeek on the official route.
+ * @param {Settings} settings
+ * @param {EngineStatus | null | undefined} status Host status, or null when unknown.
+ * @param {boolean} hasSpeech Whether local SenseVoice is available.
+ * @returns {EngineChoice}
+ */
 export function chooseEngines(settings, status, hasSpeech) {
   if (status === null || status === undefined) {
     const asr = settings.asrEngine === 'sensevoice' && hasSpeech
@@ -70,6 +103,7 @@ export function chooseEngines(settings, status, hasSpeech) {
   const deepTts = Boolean(status?.tts?.deepseek?.available)
   const local = Boolean(hasSpeech && status?.local?.sensevoice)
   const official = Boolean(status?.llm?.official)
+  /** @type {EngineKind | 'auto'} */
   let asr = settings.asrEngine
   if (asr === 'auto') asr = deepAsr && (official || !local) ? 'deepseek' : (local ? 'sensevoice' : (deepAsr ? 'deepseek' : 'none'))
   if (asr === 'sensevoice' && !local) asr = deepAsr ? 'deepseek' : 'none'
@@ -77,5 +111,5 @@ export function chooseEngines(settings, status, hasSpeech) {
   let tts = settings.ttsEngine
   if (tts === 'auto') tts = deepTts ? 'deepseek' : 'system'
   if (tts === 'deepseek' && !deepTts) tts = 'system'
-  return { asr, tts }
+  return /** @type {EngineChoice} */ ({ asr, tts })
 }

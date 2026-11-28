@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * dsh-lyrics — browser half, engine: one state machine per Session that wires capture, recognition, the speech gate,
  * barge-in, and the host voice-mode command.
@@ -12,22 +13,44 @@ import { nowMs, clamp, stripForSpeech, takeSpeech, isAcknowledgement } from './f
 import { VadState, Microphone, encodeWav, concatSamples, base64Of, rmsOf, median, resampleTo16k } from './audio.js'
 import { Speaker } from './speaker.js'
 
+/** @typedef {import('./types.js').EngineOptions} EngineOptions */
+/** @typedef {import('./types.js').EngineActions} EngineActions */
+/** @typedef {import('./types.js').EngineChoice} EngineChoice */
+/** @typedef {import('./types.js').EngineStatus} EngineStatus */
+/** @typedef {import('./types.js').Snapshot} Snapshot */
+/** @typedef {import('./types.js').Phase} Phase */
+/** @typedef {import('./types.js').Latency} Latency */
+/** @typedef {import('./types.js').ChatSnapshot} ChatSnapshot */
+/** @typedef {import('./types.js').ChatNode} ChatNode */
+/** @typedef {import('./types.js').ChatBlock} ChatBlock */
+/** @typedef {import('./types.js').Store} Store */
+/** @typedef {import('./types.js').Settings} Settings */
+/** @typedef {import('./types.js').SelftestState} SelftestState */
+/** @typedef {import('./types.js').TranslateFn} TranslateFn */
+
 const MODE_KEY = 'dsh.lyrics.mode.'
 const MAX_SPOKEN_CHARS = 1500
 const VOICE_FALLBACK = '（语音模式：请用简短口语回答，通常 1–3 句。）'
+
+/**
+ * One Session's voice loop: capture, recognition, the speech gate, barge-in.
+ */
 export class VoiceEngine {
+  /**
+   * @param {EngineOptions} options
+   */
   constructor(options) {
     this.actions = options.actions
     this.sessionId = options.sessionId
     this.submitText = options.submitText
     this.onState = options.onState
-    this.translate = typeof options.translate === 'function'
+    this.translate = /** @type {TranslateFn} */ (typeof options.translate === 'function'
       ? options.translate
-      : (key) => DICT.zh[key] ?? key
+      : (key) => DICT.zh[key] ?? key)
     this.store = options.store
     const initial = this.store.getSnapshot()
     this.settings = initial.settings
-    this.phase = 'off'
+    this.phase = /** @type {Phase} */ ('off')
     this.enabled = false
     this.error = ''
     this.notice = ''
@@ -35,25 +58,25 @@ export class VoiceEngine {
     this.running = false
     this.pending = 0
     this.status = initial.status
-    this.engines = { asr: 'none', tts: 'system' }
+    this.engines = /** @type {EngineChoice} */ ({ asr: 'none', tts: 'system' })
     this.latency = initial.latency
     this.selftest = initial.selftest
     this.fallback = false
-    this.chat = { partial: undefined, nodes: [] }
+    this.chat = /** @type {ChatSnapshot} */ ({ partial: undefined, nodes: [] })
     this.epochTurn = 0
-    this.spoken = new Map()
-    this.truncated = new Set()
-    this.suppressed = new Set()
-    this.deferred = []
-    this.ring = []
-    this.utterance = []
+    this.spoken = /** @type {Map<string, { spoken: number }>} */ (new Map())
+    this.truncated = /** @type {Set<string>} */ (new Set())
+    this.suppressed = /** @type {Set<number>} */ (new Set())
+    this.deferred = /** @type {string[]} */ ([])
+    this.ring = /** @type {Float32Array[]} */ ([])
+    this.utterance = /** @type {Float32Array[]} */ ([])
     this.captureRate = 16000
     this.noiseFloorValue = 0.008
     this.modeArmed = false
-    this.previewSpeaker = undefined
+    this.previewSpeaker = /** @type {Speaker | undefined} */ (undefined)
     this.turnStartedAt = 0
     this.vad = new VadState({})
-    this.noiseFrames = []
+    this.noiseFrames = /** @type {number[]} */ ([])
     this.calibratingUntil = 0
     this.calibrating = false
     this.levelAt = 0
@@ -63,7 +86,7 @@ export class VoiceEngine {
     this.playbackStartedAt = 0
     this.bargeFrames = 0
     this.frameMs = 64
-    this.mic = undefined
+    this.mic = /** @type {Microphone | undefined} */ (undefined)
     this.abort = new AbortController()
     this.speaker = new Speaker({
       engine: this.engines.tts,
@@ -91,6 +114,11 @@ export class VoiceEngine {
     })
   }
 
+  /**
+   * Adopt the chat projection and ask the host for the current status.
+   * @param {ChatSnapshot} chat
+   * @returns {void}
+   */
   init(chat) {
     this.applyChat(chat)
     this.epochTurn = this.maxTurn()
@@ -102,6 +130,10 @@ export class VoiceEngine {
     await this.actions.refreshStatus(this.sessionId)
   }
 
+  /**
+   * Everything the presence renders.
+   * @returns {Snapshot}
+   */
   snapshot() {
     return {
       phase: this.phase,
@@ -134,6 +166,12 @@ export class VoiceEngine {
     this.emit()
   }
 
+  /**
+   * Move the state machine and publish the new snapshot.
+   * @param {Phase} phase
+   * @param {{ error?: string, notice?: string }} [options]
+   * @returns {void}
+   */
   setPhase(phase, options) {
     const changed = this.phase !== phase
     this.phase = phase
@@ -206,6 +244,11 @@ export class VoiceEngine {
     this.modeArmed = false
   }
 
+  /**
+   * Stop everything and surface one error message.
+   * @param {string} message
+   * @returns {void}
+   */
   fail(message) {
     this.enabled = false
     this.error = message
@@ -217,6 +260,11 @@ export class VoiceEngine {
     this.clearModeMarker()
   }
 
+  /**
+   * Translate one locale key through the injected callback.
+   * @param {string} key
+   * @returns {string}
+   */
   t(key) {
     return this.translate(key)
   }
@@ -240,8 +288,13 @@ export class VoiceEngine {
     if (mic !== undefined) await mic.stop()
   }
 
+  /**
+   * Map a microphone failure kind to its localized sentence.
+   * @param {unknown} error
+   * @returns {string}
+   */
   microphoneError(error) {
-    switch (error?.kind) {
+    switch (/** @type {any} */ (error)?.kind) {
       case 'permission': return this.t('error.micPermission')
       case 'missing': return this.t('error.device')
       case 'unavailable': return this.t('error.micMissing')
@@ -286,6 +339,12 @@ export class VoiceEngine {
     return this.noiseFloorValue ?? 0.008
   }
 
+  /**
+   * Consume one captured frame: level, calibration, VAD, or barge-in.
+   * @param {Float32Array} samples
+   * @param {number} sampleRate
+   * @returns {void}
+   */
   onFrame(samples, sampleRate) {
     const rms = rmsOf(samples)
     const stamp = nowMs()
@@ -331,6 +390,12 @@ export class VoiceEngine {
     }
   }
 
+  /**
+   * Detect the user talking over playback.
+   * @param {number} rms
+   * @param {number} stamp
+   * @returns {void}
+   */
   detectBargeIn(rms, stamp) {
     if (!this.settings.bargeIn) return
     const elapsed = stamp - this.playbackStartedAt
@@ -356,6 +421,11 @@ export class VoiceEngine {
     }
   }
 
+  /**
+   * Start collecting one utterance, optionally priming from the pre-roll ring.
+   * @param {boolean} withRing
+   * @returns {void}
+   */
   beginUtterance(withRing) {
     const preroll = withRing ? 5 : 2
     this.utterance = this.ring.slice(-preroll).map(chunk => chunk.slice())
@@ -406,12 +476,17 @@ export class VoiceEngine {
     }
     if (wasPaused) {
       const interrupted = this.chat.partial?.turn
-      if (Number.isFinite(interrupted)) this.suppressed.add(interrupted)
+      if (Number.isFinite(interrupted)) this.suppressed.add(/** @type {number} */ (interrupted))
     }
     this.speaker.stop()
     this.submit(value)
   }
 
+  /**
+   * Submit the transcript, appending the text-mode fallback when needed.
+   * @param {string} text
+   * @returns {void}
+   */
   submit(text) {
     const payload = this.fallback ? `${text}\n\n${VOICE_FALLBACK}` : text
     let failed = false
@@ -427,12 +502,17 @@ export class VoiceEngine {
     this.setPhase('listening')
   }
 
+  /**
+   * Recognize one complete WAV through the selected ASR engine.
+   * @param {Uint8Array} wav
+   * @returns {Promise<string>}
+   */
   async transcribe(wav) {
     if (this.engines.asr === 'deepseek') {
       const response = await fetch('/api/lyrics/asr?language=' + encodeURIComponent(this.settings.language), {
         method: 'POST',
         headers: { 'Content-Type': 'audio/wav' },
-        body: wav,
+        body: /** @type {any} */ (wav),
         signal: this.abort.signal,
       })
       if (!response.ok) {
@@ -449,6 +529,11 @@ export class VoiceEngine {
     throw new Error('没有可用的语音识别引擎')
   }
 
+  /**
+   * Fetch synthesized audio for one sentence.
+   * @param {string} text
+   * @returns {Promise<Blob>}
+   */
   async fetchSpeech(text) {
     const response = await fetch('/api/lyrics/tts', {
       method: 'POST',
@@ -458,21 +543,31 @@ export class VoiceEngine {
     })
     if (!response.ok) {
       const body = await response.json().catch(() => undefined)
-      const error = new Error(body?.error?.message ?? `TTS HTTP ${response.status}`)
+      const error = /** @type {Error & { code?: string }} */ (new Error(body?.error?.message ?? `TTS HTTP ${response.status}`))
       error.code = body?.error?.code
       throw error
     }
     return await response.blob()
   }
 
+  /**
+   * Turn a thrown value into one localized sentence.
+   * @param {unknown} error
+   * @returns {string}
+   */
   describe(error) {
-    const message = error !== null && typeof error === 'object' && 'message' in error ? error.message : String(error)
+    const message = /** @type {string} */ (error !== null && typeof error === 'object' && 'message' in error ? error.message : String(error))
     if (message === 'undefined') return 'unknown'
     if (/Failed to fetch|NetworkError|fetch failed|network/i.test(message)) return this.t('error.network')
     if (/HTTP 401|HTTP 403|auth|凭据|credential/i.test(message)) return this.t('error.auth')
     return message
   }
 
+  /**
+   * React to the speaker starting or finishing a run of sentences.
+   * @param {boolean} active
+   * @returns {void}
+   */
   onSpeakerActive(active) {
     if (active) {
       if (this.turnStartedAt > 0 && this.latency.firstSpeech === 0) {
@@ -490,6 +585,11 @@ export class VoiceEngine {
     this.setPhase('idle')
   }
 
+  /**
+   * React to a playback failure, falling back to the system voice.
+   * @param {Error} error
+   * @returns {void}
+   */
   onSpeakerError(error) {
     const message = this.describe(error)
     if (message === 'TTS_BLOCKED') {
@@ -498,25 +598,39 @@ export class VoiceEngine {
       return
     }
     if (this.settings.ttsEngine !== 'system' && this.engines.tts === 'deepseek') {
-      this.engines = { ...this.engines, tts: 'system' }
+      this.engines = /** @type {EngineChoice} */ ({ ...this.engines, tts: 'system' })
       this.speaker.setEngine('system')
       this.notice = this.t('error.tts')
       this.emit()
     }
   }
 
+  /**
+   * Replace the cached chat projection.
+   * @param {ChatSnapshot} chat
+   * @returns {void}
+   */
   applyChat(chat) {
     if (chat !== undefined) this.chat = chat
   }
 
+  /**
+   * The highest turn number currently visible.
+   * @returns {number}
+   */
   maxTurn() {
     const nodes = Array.isArray(this.chat?.nodes) ? this.chat.nodes : []
     let max = 0
     for (const node of nodes) if (Number.isFinite(node?.turn) && node.turn > max) max = node.turn
-    if (Number.isFinite(this.chat?.partial?.turn) && this.chat.partial.turn > max) max = this.chat.partial.turn
+    if (Number.isFinite(this.chat.partial?.turn) && /** @type {number} */ (this.chat.partial?.turn) > max) max = /** @type {number} */ (this.chat.partial?.turn)
     return max
   }
 
+  /**
+   * Concatenate the text blocks of one assistant node.
+   * @param {ChatBlock[] | undefined} [blocks]
+   * @returns {string}
+   */
   assistantText(blocks) {
     if (!Array.isArray(blocks)) return ''
     let out = ''
@@ -526,6 +640,11 @@ export class VoiceEngine {
     return out
   }
 
+  /**
+   * Speak newly available assistant text, honoring stream/final mode.
+   * @param {ChatSnapshot} chat
+   * @returns {void}
+   */
   onChat(chat) {
     this.applyChat(chat)
     if (!this.enabled || this.suspended) return
@@ -555,6 +674,13 @@ export class VoiceEngine {
     }
   }
 
+  /**
+   * Speak only the not-yet-spoken suffix of one node.
+   * @param {string} key
+   * @param {string} rawText
+   * @param {boolean} final
+   * @returns {void}
+   */
   speakDelta(key, rawText, final) {
     const turn = Number(key.split(':')[0])
     if (Number.isFinite(turn) && this.suppressed.has(turn)) return
@@ -581,6 +707,11 @@ export class VoiceEngine {
     this.spoken.set(key, record)
   }
 
+  /**
+   * Queue one sentence, deferring it while the microphone owns the turn.
+   * @param {string} sentence
+   * @returns {void}
+   */
   enqueueSpeech(sentence) {
     if (sentence === '') return
     if (this.phase === 'speech' || this.phase === 'transcribing' || this.phase === 'submitting') {
@@ -590,11 +721,21 @@ export class VoiceEngine {
     this.speaker.enqueue(sentence)
   }
 
+  /**
+   * Merge and publish latency numbers.
+   * @param {Partial<Latency>} patch
+   * @returns {void}
+   */
   setLatency(patch) {
     this.latency = { ...this.latency, ...patch }
     this.store.set({ latency: this.latency })
   }
 
+  /**
+   * Mirror the Session run state for the presence badge.
+   * @param {{ running?: boolean, pending?: number }} session
+   * @returns {void}
+   */
   onSession(session) {
     const running = Boolean(session?.running)
     const pending = Number(session?.pending ?? 0)
@@ -604,6 +745,11 @@ export class VoiceEngine {
     if (changed) this.emit()
   }
 
+  /**
+   * Speak one settings-page preview line with the current engines.
+   * @param {string} text
+   * @returns {Promise<void>}
+   */
   async preview(text) {
     const engines = chooseEngines(this.settings, this.status, this.actions.hasSpeech())
     if (typeof speechSynthesis === 'undefined' && engines.tts === 'system') {

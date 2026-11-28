@@ -38,6 +38,7 @@ window.__ModuleLoader__.load({
       return exports
     }
     modules.set('index', (exports) => {
+      // @ts-check
       /**
        * dsh-lyrics — browser half, index, the plugin wiring itself.
        *
@@ -50,9 +51,16 @@ window.__ModuleLoader__.load({
       const { createStore } = __require('store')
       const { injectStyles, LyricsPresence, LyricsSectionIcon, LyricsSettings } = __require('ui')
 
+      /** @typedef {import('./types.js').PluginContext} PluginContext */
+
       /** Browser services this plugin depends on. */
       const inject = ['remote', 'slots', 'locale']
 
+      /**
+       * Register the locale, the styles, and the three slot occupants.
+       * @param {PluginContext} ctx
+       * @returns {void}
+       */
       function apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
         ctx.effect(() => injectStyles())
@@ -89,13 +97,20 @@ window.__ModuleLoader__.load({
       Object.assign(exports, { inject, apply })
     })
     modules.set('dict', (exports) => {
+      // @ts-check
       /**
        * dsh-lyrics — browser half, dict: the locale namespace and both dictionaries registered through the Client locale service.
        *
        * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
        * the generated root client.js. Imports must be relative `./x.js` files or `react`.
        */
+
+      /** @typedef {import('./types.js').LocaleDict} LocaleDict */
+
+      /** Locale namespace this plugin registers and every slot carries. */
       const NS = 'lyrics'
+
+      /** @type {LocaleDict} */
       const DICT = {
         zh: {
           open: '语音对话',
@@ -282,6 +297,7 @@ window.__ModuleLoader__.load({
       Object.assign(exports, { NS, DICT })
     })
     modules.set('actions', (exports) => {
+      // @ts-check
       /**
        * dsh-lyrics — browser half, actions: status, self-test, voice-mode command, and connection-reset wiring.
        *
@@ -291,8 +307,23 @@ window.__ModuleLoader__.load({
 
       const { errorText } = __require('format')
 
+      /** @typedef {import('./types.js').PluginContext} PluginContext */
+      /** @typedef {import('./types.js').PluginActions} PluginActions */
+      /** @typedef {import('./types.js').EngineStatus} EngineStatus */
+      /** @typedef {import('./types.js').SpeechRemote} SpeechRemote */
+      /** @typedef {import('./types.js').CommandsRemote} CommandsRemote */
+      /** @typedef {import('./types.js').Store} Store */
+
+      /**
+       * Wire the browser-side actions the presence and the settings page share.
+       * @param {PluginContext} ctx
+       * @param {Store} store
+       * @returns {PluginActions}
+       */
       function createActions(ctx, store) {
+        /** @type {SpeechRemote | undefined} */
         let speech
+        /** @type {CommandsRemote | undefined} */
         let commands
         ctx.inject(['remote.speech'], (scope) => {
           speech = scope.remote.speech
@@ -302,6 +333,7 @@ window.__ModuleLoader__.load({
           commands = scope.remote.commands
           scope.effect(() => () => { commands = undefined })
         })
+        /** @type {Set<() => void>} */
         const resetListeners = new Set()
         const offReset = ctx.on('connection/reset', () => {
           for (const listener of [...resetListeners]) {
@@ -313,10 +345,16 @@ window.__ModuleLoader__.load({
           resetListeners.clear()
         })
 
+        /**
+         * Read the host status route for one Session (or the default route).
+         * @param {string} sessionId
+         * @returns {Promise<EngineStatus | null>}
+         */
         const refreshStatus = async (sessionId) => {
           try {
             const response = await fetch('/api/lyrics/status?sessionId=' + encodeURIComponent(sessionId ?? ''))
             if (!response.ok) throw new Error(`status HTTP ${response.status}`)
+            /** @type {EngineStatus} */
             const status = await response.json()
             store.set({ status })
             return status
@@ -326,6 +364,10 @@ window.__ModuleLoader__.load({
           }
         }
 
+        /**
+         * Run the paid TTS → ASR round trip and publish the result for the settings page.
+         * @returns {Promise<void>}
+         */
         const runSelfTest = async () => {
           store.set({ selftest: { status: 'running' } })
           try {
@@ -373,6 +415,7 @@ window.__ModuleLoader__.load({
       Object.assign(exports, { createActions })
     })
     modules.set('store', (exports) => {
+      // @ts-check
       /**
        * dsh-lyrics — browser half, store: one observable store for settings, service status, latency, and self-test.
        *
@@ -383,13 +426,22 @@ window.__ModuleLoader__.load({
       const React = __require('react')
       const { loadSettings, normalizeSettings, saveSettings } = __require('settings')
 
+      /** @typedef {import('./types.js').Store} Store */
+      /** @typedef {import('./types.js').StoreSnapshot} StoreSnapshot */
+
+      /**
+       * Create the shared store: settings, host status, self-test, and latency.
+       * @returns {Store}
+       */
       function createStore() {
+        /** @type {StoreSnapshot} */
         let snapshot = {
           settings: loadSettings(),
           status: null,
           selftest: null,
           latency: { asr: 0, firstText: 0, firstSpeech: 0 },
         }
+        /** @type {Set<() => void>} */
         const listeners = new Set()
         return {
           getSnapshot: () => snapshot,
@@ -409,6 +461,11 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /**
+       * Subscribe a component to the store snapshot.
+       * @param {Store} store
+       * @returns {StoreSnapshot}
+       */
       function useStore(store) {
         return React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
       }
@@ -416,6 +473,7 @@ window.__ModuleLoader__.load({
       Object.assign(exports, { createStore, useStore })
     })
     modules.set('ui', (exports) => {
+      // @ts-check
       /**
        * dsh-lyrics — browser half, ui: the React surface — composer-dock presence, settings section, and section icon.
        *
@@ -429,8 +487,45 @@ window.__ModuleLoader__.load({
       const { VoiceEngine } = __require('engine')
       const { useStore } = __require('store')
 
+      /** @typedef {import('./types.js').EngineActions} EngineActions */
+      /** @typedef {import('./types.js').EngineStatus} EngineStatus */
+      /** @typedef {import('./types.js').SettingsPatch} SettingsPatch */
+      /** @typedef {import('./types.js').Snapshot} Snapshot */
+      /** @typedef {import('./types.js').Store} Store */
+      /** @typedef {import('./types.js').TranslateFn} TranslateFn */
+
+      /**
+       * Props the composer-dock slot injects into the presence.
+       * @typedef {object} PresenceProps
+       * @property {string} sessionId
+       * @property {Store} store
+       * @property {{ setDraft: (text: string) => void, submit: () => void }} inputActions
+       * @property {(selector: (snapshot: any) => any) => any} useChat
+       * @property {(selector: (snapshot: any) => any) => any} useSession
+       * @property {TranslateFn} [t]
+       * @property {() => boolean} hasSpeech
+       * @property {EngineActions['transcribeLocal']} transcribeLocal
+       * @property {EngineActions['setVoiceMode']} setVoiceMode
+       * @property {EngineActions['refreshStatus']} refreshStatus
+       * @property {(listener: () => void) => (() => void)} [onConnectionReset]
+       */
+
+      /**
+       * Props the settings-section slot injects.
+       * @typedef {object} SettingsProps
+       * @property {Store} store
+       * @property {TranslateFn} [t]
+       * @property {(sessionId: string) => Promise<EngineStatus | null>} refreshStatus
+       * @property {() => Promise<void>} runSelfTest
+       * @property {(patch: SettingsPatch) => void} updateSettings
+       */
+
       const h = React.createElement
 
+      /**
+       * The idle snapshot the presence starts from.
+       * @returns {Snapshot}
+       */
       function initialSnapshot() {
         return {
           phase: 'off',
@@ -493,10 +588,21 @@ window.__ModuleLoader__.load({
         }
       `
 
+      /**
+       * Render a list of <option> elements through the locale.
+       * @param {string[]} values
+       * @param {TranslateFn} translate
+       * @returns {any[]}
+       */
       function options(values, translate) {
         return values.map(value => h('option', { key: value, value }, translate(value)))
       }
 
+      /**
+       * The composer-dock presence: one voice engine per Session plus its controls.
+       * @param {PresenceProps} props
+       * @returns {any}
+       */
       function LyricsPresence(props) {
         const { sessionId, inputActions, useChat, useSession, t } = props
         const [snap, setSnap] = React.useState(initialSnapshot)
@@ -513,12 +619,12 @@ window.__ModuleLoader__.load({
           const engine = new VoiceEngine({
             sessionId,
             store: props.store,
-            actions: {
+            actions: /** @type {EngineActions} */ ({
               hasSpeech: props.hasSpeech,
               transcribeLocal: props.transcribeLocal,
               setVoiceMode: props.setVoiceMode,
               refreshStatus: props.refreshStatus,
-            },
+            }),
             translate: (key) => translateRef.current(key),
             submitText: (text) => {
               inputActions.setDraft(text)
@@ -557,6 +663,7 @@ window.__ModuleLoader__.load({
         }, [])
 
         React.useEffect(() => {
+          /** @param {KeyboardEvent} event */
           const onKey = (event) => {
             if (event.key === 'Escape') engineRef.current?.stopSpeaking()
           }
@@ -618,6 +725,10 @@ window.__ModuleLoader__.load({
           snap.notice !== '' ? h('div', { className: 'lyrics-hint' }, snap.notice) : null,
         )
       }
+      /**
+       * Add the plugin stylesheet once; the returned disposer removes it.
+       * @returns {() => void}
+       */
       function injectStyles() {
         if (typeof document === 'undefined' || document.getElementById('dsh-lyrics-style') !== null) return () => {}
         const element = document.createElement('style')
@@ -626,6 +737,11 @@ window.__ModuleLoader__.load({
         document.head.appendChild(element)
         return () => { element.remove() }
       }
+      /**
+       * The settings-section icon: a small waveform mark.
+       * @param {{ size?: number | string }} props
+       * @returns {any}
+       */
       function LyricsSectionIcon(props) {
         const size = Number(props.size) > 0 ? Number(props.size) : 18
         return h('svg', {
@@ -641,6 +757,11 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M8.4 13.4v-2.8M12 15.2V8.8M15.6 13.4v-2.8', strokeLinecap: 'round' }))
       }
 
+      /**
+       * The settings page: engines, voices, language, barge-in, and the self-test.
+       * @param {SettingsProps} props
+       * @returns {any}
+       */
       function LyricsSettings(props) {
         const snap = useStore(props.store)
         const settings = snap.settings
@@ -665,8 +786,9 @@ window.__ModuleLoader__.load({
           return undefined
         }, [])
 
+        /** @param {SettingsPatch} patch */
         const update = (patch) => props.updateSettings(patch)
-        const systemVoices = voices.filter((voice) => {
+        const systemVoices = voices.filter((/** @type {any} */ voice) => {
           if (typeof voice.lang !== 'string') return false
           const wanted = settings.language === 'auto' || settings.language === 'yue' ? 'zh' : settings.language
           return voice.lang.toLowerCase().startsWith(wanted)
@@ -712,7 +834,7 @@ window.__ModuleLoader__.load({
               onChange: (event) => update({ systemVoice: event.target.value }),
             },
             h('option', { value: '' }, translate('settings.systemVoiceAuto')),
-            systemVoices.map(voice => h('option', { key: voice.voiceURI, value: voice.voiceURI }, voice.name)),
+            systemVoices.map((/** @type {any} */ voice) => h('option', { key: voice.voiceURI, value: voice.voiceURI }, voice.name)),
             ),
           ),
           h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.rate') + ' ' + settings.rate.toFixed(2)),
@@ -768,17 +890,35 @@ window.__ModuleLoader__.load({
       Object.assign(exports, { initialSnapshot, LyricsPresence, injectStyles, LyricsSectionIcon, LyricsSettings })
     })
     modules.set('format', (exports) => {
+      // @ts-check
       /**
        * dsh-lyrics — browser half, format: pure text, timing, and error-description helpers. No DOM, no React.
        *
        * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
        * the generated root client.js. Imports must be relative `./x.js` files or `react`.
        */
+
+      /** Options for {@link takeSpeech}: sentence sizing thresholds. @typedef {{ maxLength?: number, minLength?: number }} TakeOptions */
+
       const ACKNOWLEDGEMENTS = new Set(['嗯', '嗯嗯', '嗯呢', '好', '好的', '好哒', '对', '对的', '是的', 'ok', 'okay'])
       const TERMINATORS = '。！？!?；;…\n'
+
+      /**
+       * Clamp a number into an inclusive range.
+       * @param {number} value
+       * @param {number} min
+       * @param {number} max
+       * @returns {number}
+       */
       function clamp(value, min, max) {
         return value < min ? min : (value > max ? max : value)
       }
+
+      /**
+       * Strip formatting a voice should not read: code fences, markdown, URLs, emoji.
+       * @param {unknown} input
+       * @returns {string}
+       */
       function stripForSpeech(input) {
         if (typeof input !== 'string') return ''
         let value = input
@@ -801,6 +941,12 @@ window.__ModuleLoader__.load({
         return value
       }
 
+      /**
+       * Cut one long sentence at a punctuation boundary near the limit.
+       * @param {string} sentence
+       * @param {number} maxLength
+       * @returns {string[]}
+       */
       function splitByLength(sentence, maxLength) {
         if (sentence.length <= maxLength) return [sentence]
         const pieces = []
@@ -818,6 +964,13 @@ window.__ModuleLoader__.load({
         return pieces.filter(piece => piece !== '')
       }
 
+      /**
+       * Take the sentences that are ready to speak out of a growing transcript.
+       * @param {string} text
+       * @param {boolean} [final] Flush the unfinished tail when true.
+       * @param {TakeOptions} [options]
+       * @returns {{ sentences: string[], consumed: number }}
+       */
       function takeSpeech(text, final, options) {
         const maxLength = options?.maxLength ?? 120
         const minLength = options?.minLength ?? 6
@@ -849,21 +1002,38 @@ window.__ModuleLoader__.load({
         return { sentences: merged.filter(piece => piece !== ''), consumed: lastEnd }
       }
 
+      /**
+       * Whether a short transcript is just an acknowledgement ("嗯", "好的", "ok").
+       * @param {unknown} text
+       * @returns {boolean}
+       */
       function isAcknowledgement(text) {
         const clean = String(text).replace(/[\s。，、,.]/g, '').toLowerCase()
         return clean.length > 0 && clean.length <= 4 && ACKNOWLEDGEMENTS.has(clean)
       }
+
+      /**
+       * Monotonic-ish millisecond clock for latency and level sampling.
+       * @returns {number}
+       */
       function nowMs() {
         return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
       }
+
+      /**
+       * Describe an unknown thrown value as one line of text.
+       * @param {unknown} error
+       * @returns {string}
+       */
       function errorText(error) {
         const message = error !== null && typeof error === 'object' && 'message' in error ? error.message : String(error)
-        return message === 'undefined' ? 'unknown' : message
+        return message === 'undefined' ? 'unknown' : /** @type {string} */ (message)
       }
 
       Object.assign(exports, { clamp, stripForSpeech, takeSpeech, isAcknowledgement, nowMs, errorText })
     })
     modules.set('settings', (exports) => {
+      // @ts-check
       /**
        * dsh-lyrics — browser half, settings: defaults, validation, persistence, and the ASR/TTS engine choice policy.
        *
@@ -873,7 +1043,14 @@ window.__ModuleLoader__.load({
 
       const { clamp } = __require('format')
 
+      /** @typedef {import('./types.js').Settings} Settings */
+      /** @typedef {import('./types.js').EngineStatus} EngineStatus */
+      /** @typedef {import('./types.js').EngineKind} EngineKind */
+      /** @typedef {import('./types.js').EngineChoice} EngineChoice */
+
       const SETTINGS_KEY = 'dsh.lyrics.settings.v1'
+
+      /** @type {Settings} */
       const DEFAULTS = {
         asrEngine: 'auto',
         ttsEngine: 'auto',
@@ -887,6 +1064,7 @@ window.__ModuleLoader__.load({
         bargeSensitivity: 'medium',
       }
 
+      /** @type {Record<string, readonly string[]>} */
       const ALLOWED = {
         asrEngine: ['auto', 'deepseek', 'sensevoice'],
         ttsEngine: ['auto', 'deepseek', 'system'],
@@ -895,11 +1073,18 @@ window.__ModuleLoader__.load({
         speakMode: ['stream', 'final'],
         bargeSensitivity: ['low', 'medium', 'high'],
       }
+
+      /**
+       * Validate a stored or patched settings object, keeping known fields only.
+       * @param {unknown} raw
+       * @returns {Settings}
+       */
       function normalizeSettings(raw) {
-        const source = raw !== null && typeof raw === 'object' ? raw : {}
+        const source = raw !== null && typeof raw === 'object' ? /** @type {Record<string, unknown>} */ (raw) : {}
         const next = { ...DEFAULTS }
+        const writable = /** @type {Record<string, unknown>} */ (next)
         for (const key of Object.keys(ALLOWED)) {
-          if (ALLOWED[key].includes(source[key])) next[key] = source[key]
+          if ((/** @type {readonly string[]} */ (ALLOWED[key])).includes(/** @type {string} */ (source[key]))) writable[key] = source[key]
         }
         if (typeof source.systemVoice === 'string') next.systemVoice = source.systemVoice
         const rate = Number(source.rate)
@@ -909,6 +1094,10 @@ window.__ModuleLoader__.load({
         return next
       }
 
+      /**
+       * Read the settings this browser persisted, falling back to the defaults.
+       * @returns {Settings}
+       */
       function loadSettings() {
         try {
           const raw = window.localStorage.getItem(SETTINGS_KEY)
@@ -918,6 +1107,11 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /**
+       * Persist settings for this browser; a private-mode failure stays page-local.
+       * @param {Settings} settings
+       * @returns {void}
+       */
       function saveSettings(settings) {
         try {
           window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
@@ -925,6 +1119,14 @@ window.__ModuleLoader__.load({
           // Private mode or a full store: settings stay for this page only.
         }
       }
+
+      /**
+       * Pick the ASR/TTS engines to attempt, preferring DeepSeek on the official route.
+       * @param {Settings} settings
+       * @param {EngineStatus | null | undefined} status Host status, or null when unknown.
+       * @param {boolean} hasSpeech Whether local SenseVoice is available.
+       * @returns {EngineChoice}
+       */
       function chooseEngines(settings, status, hasSpeech) {
         if (status === null || status === undefined) {
           const asr = settings.asrEngine === 'sensevoice' && hasSpeech
@@ -936,6 +1138,7 @@ window.__ModuleLoader__.load({
         const deepTts = Boolean(status?.tts?.deepseek?.available)
         const local = Boolean(hasSpeech && status?.local?.sensevoice)
         const official = Boolean(status?.llm?.official)
+        /** @type {EngineKind | 'auto'} */
         let asr = settings.asrEngine
         if (asr === 'auto') asr = deepAsr && (official || !local) ? 'deepseek' : (local ? 'sensevoice' : (deepAsr ? 'deepseek' : 'none'))
         if (asr === 'sensevoice' && !local) asr = deepAsr ? 'deepseek' : 'none'
@@ -943,12 +1146,13 @@ window.__ModuleLoader__.load({
         let tts = settings.ttsEngine
         if (tts === 'auto') tts = deepTts ? 'deepseek' : 'system'
         if (tts === 'deepseek' && !deepTts) tts = 'system'
-        return { asr, tts }
+        return /** @type {EngineChoice} */ ({ asr, tts })
       }
 
       Object.assign(exports, { DEFAULTS, ALLOWED, normalizeSettings, loadSettings, saveSettings, chooseEngines })
     })
     modules.set('engine', (exports) => {
+      // @ts-check
       /**
        * dsh-lyrics — browser half, engine: one state machine per Session that wires capture, recognition, the speech gate,
        * barge-in, and the host voice-mode command.
@@ -963,22 +1167,44 @@ window.__ModuleLoader__.load({
       const { VadState, Microphone, encodeWav, concatSamples, base64Of, rmsOf, median, resampleTo16k } = __require('audio')
       const { Speaker } = __require('speaker')
 
+      /** @typedef {import('./types.js').EngineOptions} EngineOptions */
+      /** @typedef {import('./types.js').EngineActions} EngineActions */
+      /** @typedef {import('./types.js').EngineChoice} EngineChoice */
+      /** @typedef {import('./types.js').EngineStatus} EngineStatus */
+      /** @typedef {import('./types.js').Snapshot} Snapshot */
+      /** @typedef {import('./types.js').Phase} Phase */
+      /** @typedef {import('./types.js').Latency} Latency */
+      /** @typedef {import('./types.js').ChatSnapshot} ChatSnapshot */
+      /** @typedef {import('./types.js').ChatNode} ChatNode */
+      /** @typedef {import('./types.js').ChatBlock} ChatBlock */
+      /** @typedef {import('./types.js').Store} Store */
+      /** @typedef {import('./types.js').Settings} Settings */
+      /** @typedef {import('./types.js').SelftestState} SelftestState */
+      /** @typedef {import('./types.js').TranslateFn} TranslateFn */
+
       const MODE_KEY = 'dsh.lyrics.mode.'
       const MAX_SPOKEN_CHARS = 1500
       const VOICE_FALLBACK = '（语音模式：请用简短口语回答，通常 1–3 句。）'
+
+      /**
+       * One Session's voice loop: capture, recognition, the speech gate, barge-in.
+       */
       class VoiceEngine {
+        /**
+         * @param {EngineOptions} options
+         */
         constructor(options) {
           this.actions = options.actions
           this.sessionId = options.sessionId
           this.submitText = options.submitText
           this.onState = options.onState
-          this.translate = typeof options.translate === 'function'
+          this.translate = /** @type {TranslateFn} */ (typeof options.translate === 'function'
             ? options.translate
-            : (key) => DICT.zh[key] ?? key
+            : (key) => DICT.zh[key] ?? key)
           this.store = options.store
           const initial = this.store.getSnapshot()
           this.settings = initial.settings
-          this.phase = 'off'
+          this.phase = /** @type {Phase} */ ('off')
           this.enabled = false
           this.error = ''
           this.notice = ''
@@ -986,25 +1212,25 @@ window.__ModuleLoader__.load({
           this.running = false
           this.pending = 0
           this.status = initial.status
-          this.engines = { asr: 'none', tts: 'system' }
+          this.engines = /** @type {EngineChoice} */ ({ asr: 'none', tts: 'system' })
           this.latency = initial.latency
           this.selftest = initial.selftest
           this.fallback = false
-          this.chat = { partial: undefined, nodes: [] }
+          this.chat = /** @type {ChatSnapshot} */ ({ partial: undefined, nodes: [] })
           this.epochTurn = 0
-          this.spoken = new Map()
-          this.truncated = new Set()
-          this.suppressed = new Set()
-          this.deferred = []
-          this.ring = []
-          this.utterance = []
+          this.spoken = /** @type {Map<string, { spoken: number }>} */ (new Map())
+          this.truncated = /** @type {Set<string>} */ (new Set())
+          this.suppressed = /** @type {Set<number>} */ (new Set())
+          this.deferred = /** @type {string[]} */ ([])
+          this.ring = /** @type {Float32Array[]} */ ([])
+          this.utterance = /** @type {Float32Array[]} */ ([])
           this.captureRate = 16000
           this.noiseFloorValue = 0.008
           this.modeArmed = false
-          this.previewSpeaker = undefined
+          this.previewSpeaker = /** @type {Speaker | undefined} */ (undefined)
           this.turnStartedAt = 0
           this.vad = new VadState({})
-          this.noiseFrames = []
+          this.noiseFrames = /** @type {number[]} */ ([])
           this.calibratingUntil = 0
           this.calibrating = false
           this.levelAt = 0
@@ -1014,7 +1240,7 @@ window.__ModuleLoader__.load({
           this.playbackStartedAt = 0
           this.bargeFrames = 0
           this.frameMs = 64
-          this.mic = undefined
+          this.mic = /** @type {Microphone | undefined} */ (undefined)
           this.abort = new AbortController()
           this.speaker = new Speaker({
             engine: this.engines.tts,
@@ -1042,6 +1268,11 @@ window.__ModuleLoader__.load({
           })
         }
 
+        /**
+         * Adopt the chat projection and ask the host for the current status.
+         * @param {ChatSnapshot} chat
+         * @returns {void}
+         */
         init(chat) {
           this.applyChat(chat)
           this.epochTurn = this.maxTurn()
@@ -1053,6 +1284,10 @@ window.__ModuleLoader__.load({
           await this.actions.refreshStatus(this.sessionId)
         }
 
+        /**
+         * Everything the presence renders.
+         * @returns {Snapshot}
+         */
         snapshot() {
           return {
             phase: this.phase,
@@ -1085,6 +1320,12 @@ window.__ModuleLoader__.load({
           this.emit()
         }
 
+        /**
+         * Move the state machine and publish the new snapshot.
+         * @param {Phase} phase
+         * @param {{ error?: string, notice?: string }} [options]
+         * @returns {void}
+         */
         setPhase(phase, options) {
           const changed = this.phase !== phase
           this.phase = phase
@@ -1157,6 +1398,11 @@ window.__ModuleLoader__.load({
           this.modeArmed = false
         }
 
+        /**
+         * Stop everything and surface one error message.
+         * @param {string} message
+         * @returns {void}
+         */
         fail(message) {
           this.enabled = false
           this.error = message
@@ -1168,6 +1414,11 @@ window.__ModuleLoader__.load({
           this.clearModeMarker()
         }
 
+        /**
+         * Translate one locale key through the injected callback.
+         * @param {string} key
+         * @returns {string}
+         */
         t(key) {
           return this.translate(key)
         }
@@ -1191,8 +1442,13 @@ window.__ModuleLoader__.load({
           if (mic !== undefined) await mic.stop()
         }
 
+        /**
+         * Map a microphone failure kind to its localized sentence.
+         * @param {unknown} error
+         * @returns {string}
+         */
         microphoneError(error) {
-          switch (error?.kind) {
+          switch (/** @type {any} */ (error)?.kind) {
             case 'permission': return this.t('error.micPermission')
             case 'missing': return this.t('error.device')
             case 'unavailable': return this.t('error.micMissing')
@@ -1237,6 +1493,12 @@ window.__ModuleLoader__.load({
           return this.noiseFloorValue ?? 0.008
         }
 
+        /**
+         * Consume one captured frame: level, calibration, VAD, or barge-in.
+         * @param {Float32Array} samples
+         * @param {number} sampleRate
+         * @returns {void}
+         */
         onFrame(samples, sampleRate) {
           const rms = rmsOf(samples)
           const stamp = nowMs()
@@ -1282,6 +1544,12 @@ window.__ModuleLoader__.load({
           }
         }
 
+        /**
+         * Detect the user talking over playback.
+         * @param {number} rms
+         * @param {number} stamp
+         * @returns {void}
+         */
         detectBargeIn(rms, stamp) {
           if (!this.settings.bargeIn) return
           const elapsed = stamp - this.playbackStartedAt
@@ -1307,6 +1575,11 @@ window.__ModuleLoader__.load({
           }
         }
 
+        /**
+         * Start collecting one utterance, optionally priming from the pre-roll ring.
+         * @param {boolean} withRing
+         * @returns {void}
+         */
         beginUtterance(withRing) {
           const preroll = withRing ? 5 : 2
           this.utterance = this.ring.slice(-preroll).map(chunk => chunk.slice())
@@ -1357,12 +1630,17 @@ window.__ModuleLoader__.load({
           }
           if (wasPaused) {
             const interrupted = this.chat.partial?.turn
-            if (Number.isFinite(interrupted)) this.suppressed.add(interrupted)
+            if (Number.isFinite(interrupted)) this.suppressed.add(/** @type {number} */ (interrupted))
           }
           this.speaker.stop()
           this.submit(value)
         }
 
+        /**
+         * Submit the transcript, appending the text-mode fallback when needed.
+         * @param {string} text
+         * @returns {void}
+         */
         submit(text) {
           const payload = this.fallback ? `${text}\n\n${VOICE_FALLBACK}` : text
           let failed = false
@@ -1378,12 +1656,17 @@ window.__ModuleLoader__.load({
           this.setPhase('listening')
         }
 
+        /**
+         * Recognize one complete WAV through the selected ASR engine.
+         * @param {Uint8Array} wav
+         * @returns {Promise<string>}
+         */
         async transcribe(wav) {
           if (this.engines.asr === 'deepseek') {
             const response = await fetch('/api/lyrics/asr?language=' + encodeURIComponent(this.settings.language), {
               method: 'POST',
               headers: { 'Content-Type': 'audio/wav' },
-              body: wav,
+              body: /** @type {any} */ (wav),
               signal: this.abort.signal,
             })
             if (!response.ok) {
@@ -1400,6 +1683,11 @@ window.__ModuleLoader__.load({
           throw new Error('没有可用的语音识别引擎')
         }
 
+        /**
+         * Fetch synthesized audio for one sentence.
+         * @param {string} text
+         * @returns {Promise<Blob>}
+         */
         async fetchSpeech(text) {
           const response = await fetch('/api/lyrics/tts', {
             method: 'POST',
@@ -1409,21 +1697,31 @@ window.__ModuleLoader__.load({
           })
           if (!response.ok) {
             const body = await response.json().catch(() => undefined)
-            const error = new Error(body?.error?.message ?? `TTS HTTP ${response.status}`)
+            const error = /** @type {Error & { code?: string }} */ (new Error(body?.error?.message ?? `TTS HTTP ${response.status}`))
             error.code = body?.error?.code
             throw error
           }
           return await response.blob()
         }
 
+        /**
+         * Turn a thrown value into one localized sentence.
+         * @param {unknown} error
+         * @returns {string}
+         */
         describe(error) {
-          const message = error !== null && typeof error === 'object' && 'message' in error ? error.message : String(error)
+          const message = /** @type {string} */ (error !== null && typeof error === 'object' && 'message' in error ? error.message : String(error))
           if (message === 'undefined') return 'unknown'
           if (/Failed to fetch|NetworkError|fetch failed|network/i.test(message)) return this.t('error.network')
           if (/HTTP 401|HTTP 403|auth|凭据|credential/i.test(message)) return this.t('error.auth')
           return message
         }
 
+        /**
+         * React to the speaker starting or finishing a run of sentences.
+         * @param {boolean} active
+         * @returns {void}
+         */
         onSpeakerActive(active) {
           if (active) {
             if (this.turnStartedAt > 0 && this.latency.firstSpeech === 0) {
@@ -1441,6 +1739,11 @@ window.__ModuleLoader__.load({
           this.setPhase('idle')
         }
 
+        /**
+         * React to a playback failure, falling back to the system voice.
+         * @param {Error} error
+         * @returns {void}
+         */
         onSpeakerError(error) {
           const message = this.describe(error)
           if (message === 'TTS_BLOCKED') {
@@ -1449,25 +1752,39 @@ window.__ModuleLoader__.load({
             return
           }
           if (this.settings.ttsEngine !== 'system' && this.engines.tts === 'deepseek') {
-            this.engines = { ...this.engines, tts: 'system' }
+            this.engines = /** @type {EngineChoice} */ ({ ...this.engines, tts: 'system' })
             this.speaker.setEngine('system')
             this.notice = this.t('error.tts')
             this.emit()
           }
         }
 
+        /**
+         * Replace the cached chat projection.
+         * @param {ChatSnapshot} chat
+         * @returns {void}
+         */
         applyChat(chat) {
           if (chat !== undefined) this.chat = chat
         }
 
+        /**
+         * The highest turn number currently visible.
+         * @returns {number}
+         */
         maxTurn() {
           const nodes = Array.isArray(this.chat?.nodes) ? this.chat.nodes : []
           let max = 0
           for (const node of nodes) if (Number.isFinite(node?.turn) && node.turn > max) max = node.turn
-          if (Number.isFinite(this.chat?.partial?.turn) && this.chat.partial.turn > max) max = this.chat.partial.turn
+          if (Number.isFinite(this.chat.partial?.turn) && /** @type {number} */ (this.chat.partial?.turn) > max) max = /** @type {number} */ (this.chat.partial?.turn)
           return max
         }
 
+        /**
+         * Concatenate the text blocks of one assistant node.
+         * @param {ChatBlock[] | undefined} [blocks]
+         * @returns {string}
+         */
         assistantText(blocks) {
           if (!Array.isArray(blocks)) return ''
           let out = ''
@@ -1477,6 +1794,11 @@ window.__ModuleLoader__.load({
           return out
         }
 
+        /**
+         * Speak newly available assistant text, honoring stream/final mode.
+         * @param {ChatSnapshot} chat
+         * @returns {void}
+         */
         onChat(chat) {
           this.applyChat(chat)
           if (!this.enabled || this.suspended) return
@@ -1506,6 +1828,13 @@ window.__ModuleLoader__.load({
           }
         }
 
+        /**
+         * Speak only the not-yet-spoken suffix of one node.
+         * @param {string} key
+         * @param {string} rawText
+         * @param {boolean} final
+         * @returns {void}
+         */
         speakDelta(key, rawText, final) {
           const turn = Number(key.split(':')[0])
           if (Number.isFinite(turn) && this.suppressed.has(turn)) return
@@ -1532,6 +1861,11 @@ window.__ModuleLoader__.load({
           this.spoken.set(key, record)
         }
 
+        /**
+         * Queue one sentence, deferring it while the microphone owns the turn.
+         * @param {string} sentence
+         * @returns {void}
+         */
         enqueueSpeech(sentence) {
           if (sentence === '') return
           if (this.phase === 'speech' || this.phase === 'transcribing' || this.phase === 'submitting') {
@@ -1541,11 +1875,21 @@ window.__ModuleLoader__.load({
           this.speaker.enqueue(sentence)
         }
 
+        /**
+         * Merge and publish latency numbers.
+         * @param {Partial<Latency>} patch
+         * @returns {void}
+         */
         setLatency(patch) {
           this.latency = { ...this.latency, ...patch }
           this.store.set({ latency: this.latency })
         }
 
+        /**
+         * Mirror the Session run state for the presence badge.
+         * @param {{ running?: boolean, pending?: number }} session
+         * @returns {void}
+         */
         onSession(session) {
           const running = Boolean(session?.running)
           const pending = Number(session?.pending ?? 0)
@@ -1555,6 +1899,11 @@ window.__ModuleLoader__.load({
           if (changed) this.emit()
         }
 
+        /**
+         * Speak one settings-page preview line with the current engines.
+         * @param {string} text
+         * @returns {Promise<void>}
+         */
         async preview(text) {
           const engines = chooseEngines(this.settings, this.status, this.actions.hasSpeech())
           if (typeof speechSynthesis === 'undefined' && engines.tts === 'system') {
@@ -1639,16 +1988,28 @@ window.__ModuleLoader__.load({
       Object.assign(exports, { VoiceEngine })
     })
     modules.set('audio', (exports) => {
+      // @ts-check
       /**
        * dsh-lyrics — browser half, audio: microphone capture, energy VAD, resampling, and WAV encoding. WebAudio only.
        *
        * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
        * the generated root client.js. Imports must be relative `./x.js` files or `react`.
        */
+
+      /** @typedef {import('./types.js').VadOptions} VadOptions */
+      /** @typedef {import('./types.js').MicrophoneOptions} MicrophoneOptions */
+
+      /**
+       * Encode float samples as a canonical 16-bit mono PCM WAV.
+       * @param {Float32Array} samples
+       * @param {number} [sampleRate] Defaults to 16000.
+       * @returns {Uint8Array}
+       */
       function encodeWav(samples, sampleRate) {
         const rate = sampleRate || 16000
         const bytes = new Uint8Array(44 + samples.length * 2)
         const view = new DataView(bytes.buffer)
+        /** @param {number} at @param {string} value */
         const text = (at, value) => { for (let index = 0; index < value.length; index += 1) bytes[at + index] = value.charCodeAt(index) }
         text(0, 'RIFF'); view.setUint32(4, bytes.length - 8, true); text(8, 'WAVE'); text(12, 'fmt ')
         view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true)
@@ -1662,6 +2023,11 @@ window.__ModuleLoader__.load({
         return bytes
       }
 
+      /**
+       * Concatenate captured frames into one contiguous sample buffer.
+       * @param {Float32Array[]} chunks
+       * @returns {Float32Array}
+       */
       function concatSamples(chunks) {
         let length = 0
         for (const chunk of chunks) length += chunk.length
@@ -1671,6 +2037,11 @@ window.__ModuleLoader__.load({
         return output
       }
 
+      /**
+       * Base64-encode bytes for the local recognition bridge.
+       * @param {Uint8Array} bytes
+       * @returns {string}
+       */
       function base64Of(bytes) {
         let binary = ''
         for (let index = 0; index < bytes.length; index += 8192) {
@@ -1679,12 +2050,22 @@ window.__ModuleLoader__.load({
         return btoa(binary)
       }
 
+      /**
+       * Root-mean-square level of one frame.
+       * @param {Float32Array} samples
+       * @returns {number}
+       */
       function rmsOf(samples) {
         let sum = 0
         for (let index = 0; index < samples.length; index += 1) sum += samples[index] * samples[index]
         return Math.sqrt(sum / Math.max(1, samples.length))
       }
 
+      /**
+       * Median of a list of levels; zero when the list is empty.
+       * @param {number[]} values
+       * @returns {number}
+       */
       function median(values) {
         if (values.length === 0) return 0
         const sorted = [...values].sort((left, right) => left - right)
@@ -1692,12 +2073,22 @@ window.__ModuleLoader__.load({
       }
       /** Energy VAD over fixed frames; `push` returns `start`, `end`, or null. */
       class VadState {
+        /**
+         * @param {VadOptions} [options]
+         */
         constructor(options) {
           this.silenceMs = options?.silenceMs ?? 700
           this.maxSpeechMs = options?.maxSpeechMs ?? 30000
+          // Initialized here so every field has a type before `reset` owns the values.
+          this.threshold = 0
+          this.speechFrames = 0
+          this.silenceElapsed = 0
+          this.active = false
+          this.startedAt = 0
           this.reset(options?.threshold ?? 0.012)
         }
 
+        /** @param {number} threshold */
         reset(threshold) {
           this.threshold = threshold
           this.speechFrames = 0
@@ -1706,8 +2097,16 @@ window.__ModuleLoader__.load({
           this.startedAt = 0
         }
 
+        /** @param {number} threshold */
         setThreshold(threshold) { this.threshold = threshold }
 
+        /**
+         * Feed one frame and report a speech boundary.
+         * @param {number} rms
+         * @param {number} now
+         * @param {number} frameMs
+         * @returns {'start' | 'end' | null}
+         */
         push(rms, now, frameMs) {
           const loud = rms > this.threshold
           if (!this.active) {
@@ -1736,13 +2135,16 @@ window.__ModuleLoader__.load({
       // ------------------------------------------------------------------
 
       class Microphone {
+        /**
+         * @param {MicrophoneOptions} options
+         */
         constructor(options) {
           this.onFrame = options.onFrame
           this.onLost = options.onLost
-          this.stream = undefined
-          this.context = undefined
-          this.processor = undefined
-          this.sink = undefined
+          this.stream = /** @type {MediaStream | undefined} */ (undefined)
+          this.context = /** @type {AudioContext | undefined} */ (undefined)
+          this.processor = /** @type {ScriptProcessorNode | undefined} */ (undefined)
+          this.sink = /** @type {GainNode | undefined} */ (undefined)
           this.sampleRate = 16000
         }
 
@@ -1802,12 +2204,18 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /**
+       * Resample captured WebAudio frames to 16 kHz through an offline context.
+       * @param {Float32Array} samples
+       * @param {number} sampleRate
+       * @returns {Promise<Float32Array>}
+       */
       async function resampleTo16k(samples, sampleRate) {
         if (sampleRate === 16000) return samples
         const length = Math.max(1, Math.floor(samples.length * 16000 / sampleRate))
         const offline = new OfflineAudioContext(1, length, 16000)
         const buffer = offline.createBuffer(1, samples.length, sampleRate)
-        buffer.copyToChannel(samples, 0)
+        buffer.copyToChannel(/** @type {Float32Array<ArrayBuffer>} */ (samples), 0)
         const source = offline.createBufferSource()
         source.buffer = buffer
         source.connect(offline.destination)
@@ -1819,30 +2227,41 @@ window.__ModuleLoader__.load({
       Object.assign(exports, { encodeWav, concatSamples, base64Of, rmsOf, median, VadState, Microphone, resampleTo16k })
     })
     modules.set('speaker', (exports) => {
+      // @ts-check
       /**
        * dsh-lyrics — browser half, speaker: the speech queue behind both the DeepSeek WAV pipe and speechSynthesis.
        *
        * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
        * the generated root client.js. Imports must be relative `./x.js` files or `react`.
        */
+
+      /** @typedef {import('./types.js').SpeakerOptions} SpeakerOptions */
+      /** @typedef {import('./types.js').SpeakerItem} SpeakerItem */
+      /** @typedef {import('./types.js').Settings} Settings */
+
+      /**
+       * Queue sentences and play them through one engine at a time.
+       */
       class Speaker {
+        /** @param {SpeakerOptions} options */
         constructor(options) {
           this.engine = options.engine
           this.getSettings = options.getSettings
           this.onActive = options.onActive
           this.onError = options.onError
           this.fetchSpeech = options.fetchSpeech
-          this.items = []
+          this.items = /** @type {SpeakerItem[]} */ ([])
           this.busy = false
           this.paused = false
-          this.audio = undefined
-          this.currentUrl = undefined
-          this.utterance = undefined
+          this.audio = /** @type {HTMLAudioElement | undefined} */ (undefined)
+          this.currentUrl = /** @type {string | undefined} */ (undefined)
+          this.utterance = /** @type {SpeechSynthesisUtterance | undefined} */ (undefined)
           this.run = 0
-          this.inflight = new Map()
+          this.inflight = /** @type {Map<SpeakerItem, boolean>} */ (new Map())
           this.stopped = false
         }
 
+        /** @param {'deepseek' | 'system'} engine */
         setEngine(engine) {
           if (this.engine === engine) return
           this.stop()
@@ -1851,6 +2270,7 @@ window.__ModuleLoader__.load({
 
         get active() { return this.busy }
 
+        /** @param {string} text */
         enqueue(text) {
           const value = String(text).trim()
           if (value === '') return
@@ -1866,6 +2286,7 @@ window.__ModuleLoader__.load({
           else void this.pumpSystem(item)
         }
 
+        /** @param {SpeakerItem} item */
         async pumpDeepSeek(item) {
           const run = this.run
           this.busy = true
@@ -1916,19 +2337,20 @@ window.__ModuleLoader__.load({
           } catch (error) {
             if (run === this.run) {
               this.busy = false
-              this.onError?.(error)
+              this.onError?.(/** @type {Error} */ (error))
               this.pump()
             }
           }
         }
 
+        /** @param {SpeakerItem} item */
         async pumpSystem(item) {
           const run = this.run
           this.busy = true
           this.onActive?.(true)
           const settings = this.getSettings()
           try {
-            await new Promise((resolve) => {
+            await new Promise((/** @type {(value?: any) => void} */ resolve) => {
               const utterance = new SpeechSynthesisUtterance(item.text)
               utterance.lang = settings.language === 'auto' ? 'zh-CN' : (settings.language === 'yue' ? 'zh-HK' : `${settings.language}-${settings.language === 'zh' ? 'CN' : 'US'}`)
               utterance.rate = settings.rate

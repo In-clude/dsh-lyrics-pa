@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * dsh-lyrics — browser half, index, the plugin wiring itself.
  *
@@ -10,9 +11,16 @@ import { createActions } from './actions.js'
 import { createStore } from './store.js'
 import { injectStyles, LyricsPresence, LyricsSectionIcon, LyricsSettings } from './ui.js'
 
+/** @typedef {import('./types.js').PluginContext} PluginContext */
+
 /** Browser services this plugin depends on. */
 export const inject = ['remote', 'slots', 'locale']
 
+/**
+ * Register the locale, the styles, and the three slot occupants.
+ * @param {PluginContext} ctx
+ * @returns {void}
+ */
 export function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }))
   ctx.effect(() => injectStyles())

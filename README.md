@@ -62,6 +62,9 @@ node scripts/build-client.mjs   # 由 client/*.js 生成 client.js
 node --check index.js
 node --check client.js
 node --test                     # 会先重建 client.js
+npm run typecheck               # 客户端半的 JSDoc 类型检查（tsc --checkJs）
 ```
+
+客户端半用 JSDoc + `tsc --checkJs` 做类型检查（`strict` 全开、`noEmit`，只覆盖 `client/`）：共享形状在 `client/types.d.ts`，`react` 由最小的 `client/react.d.ts` 声明，不引入 `@types/react`。宿主 `index.js` 暂未纳入类型检查。
 
 构建脚本只用 Node 内置模块（`node:vm` 做语法校验），没有 npm 依赖；它接受的语法只有相对 import、`react` 模块表入口，以及 `export function / class / const`。宿主 `index.js` 同样不引入任何 npm 依赖（只用 Node 全局 `fetch` / `FormData` / `Blob`）。适配 DSH `0.2.2-rc.5`（`connection.fetch`、`systemPrompt.section`、`remote.commands` 等实验性/内部接口可能随版本变化）。

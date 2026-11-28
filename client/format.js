@@ -1,14 +1,32 @@
+// @ts-check
 /**
  * dsh-lyrics — browser half, format: pure text, timing, and error-description helpers. No DOM, no React.
  *
  * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
  * the generated root client.js. Imports must be relative `./x.js` files or `react`.
  */
+
+/** Options for {@link takeSpeech}: sentence sizing thresholds. @typedef {{ maxLength?: number, minLength?: number }} TakeOptions */
+
 const ACKNOWLEDGEMENTS = new Set(['嗯', '嗯嗯', '嗯呢', '好', '好的', '好哒', '对', '对的', '是的', 'ok', 'okay'])
 const TERMINATORS = '。！？!?；;…\n'
+
+/**
+ * Clamp a number into an inclusive range.
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ */
 export function clamp(value, min, max) {
   return value < min ? min : (value > max ? max : value)
 }
+
+/**
+ * Strip formatting a voice should not read: code fences, markdown, URLs, emoji.
+ * @param {unknown} input
+ * @returns {string}
+ */
 export function stripForSpeech(input) {
   if (typeof input !== 'string') return ''
   let value = input
@@ -31,6 +49,12 @@ export function stripForSpeech(input) {
   return value
 }
 
+/**
+ * Cut one long sentence at a punctuation boundary near the limit.
+ * @param {string} sentence
+ * @param {number} maxLength
+ * @returns {string[]}
+ */
 function splitByLength(sentence, maxLength) {
   if (sentence.length <= maxLength) return [sentence]
   const pieces = []
@@ -48,6 +72,13 @@ function splitByLength(sentence, maxLength) {
   return pieces.filter(piece => piece !== '')
 }
 
+/**
+ * Take the sentences that are ready to speak out of a growing transcript.
+ * @param {string} text
+ * @param {boolean} [final] Flush the unfinished tail when true.
+ * @param {TakeOptions} [options]
+ * @returns {{ sentences: string[], consumed: number }}
+ */
 export function takeSpeech(text, final, options) {
   const maxLength = options?.maxLength ?? 120
   const minLength = options?.minLength ?? 6
@@ -79,14 +110,30 @@ export function takeSpeech(text, final, options) {
   return { sentences: merged.filter(piece => piece !== ''), consumed: lastEnd }
 }
 
+/**
+ * Whether a short transcript is just an acknowledgement ("嗯", "好的", "ok").
+ * @param {unknown} text
+ * @returns {boolean}
+ */
 export function isAcknowledgement(text) {
   const clean = String(text).replace(/[\s。，、,.]/g, '').toLowerCase()
   return clean.length > 0 && clean.length <= 4 && ACKNOWLEDGEMENTS.has(clean)
 }
+
+/**
+ * Monotonic-ish millisecond clock for latency and level sampling.
+ * @returns {number}
+ */
 export function nowMs() {
   return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
 }
+
+/**
+ * Describe an unknown thrown value as one line of text.
+ * @param {unknown} error
+ * @returns {string}
+ */
 export function errorText(error) {
   const message = error !== null && typeof error === 'object' && 'message' in error ? error.message : String(error)
-  return message === 'undefined' ? 'unknown' : message
+  return message === 'undefined' ? 'unknown' : /** @type {string} */ (message)
 }

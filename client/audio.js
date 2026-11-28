@@ -1,13 +1,25 @@
+// @ts-check
 /**
  * dsh-lyrics — browser half, audio: microphone capture, energy VAD, resampling, and WAV encoding. WebAudio only.
  *
  * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
  * the generated root client.js. Imports must be relative `./x.js` files or `react`.
  */
+
+/** @typedef {import('./types.js').VadOptions} VadOptions */
+/** @typedef {import('./types.js').MicrophoneOptions} MicrophoneOptions */
+
+/**
+ * Encode float samples as a canonical 16-bit mono PCM WAV.
+ * @param {Float32Array} samples
+ * @param {number} [sampleRate] Defaults to 16000.
+ * @returns {Uint8Array}
+ */
 export function encodeWav(samples, sampleRate) {
   const rate = sampleRate || 16000
   const bytes = new Uint8Array(44 + samples.length * 2)
   const view = new DataView(bytes.buffer)
+  /** @param {number} at @param {string} value */
   const text = (at, value) => { for (let index = 0; index < value.length; index += 1) bytes[at + index] = value.charCodeAt(index) }
   text(0, 'RIFF'); view.setUint32(4, bytes.length - 8, true); text(8, 'WAVE'); text(12, 'fmt ')
   view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true)
@@ -21,6 +33,11 @@ export function encodeWav(samples, sampleRate) {
   return bytes
 }
 
+/**
+ * Concatenate captured frames into one contiguous sample buffer.
+ * @param {Float32Array[]} chunks
+ * @returns {Float32Array}
+ */
 export function concatSamples(chunks) {
   let length = 0
   for (const chunk of chunks) length += chunk.length
@@ -30,6 +47,11 @@ export function concatSamples(chunks) {
   return output
 }
 
+/**
+ * Base64-encode bytes for the local recognition bridge.
+ * @param {Uint8Array} bytes
+ * @returns {string}
+ */
 export function base64Of(bytes) {
   let binary = ''
   for (let index = 0; index < bytes.length; index += 8192) {
@@ -38,12 +60,22 @@ export function base64Of(bytes) {
   return btoa(binary)
 }
 
+/**
+ * Root-mean-square level of one frame.
+ * @param {Float32Array} samples
+ * @returns {number}
+ */
 export function rmsOf(samples) {
   let sum = 0
   for (let index = 0; index < samples.length; index += 1) sum += samples[index] * samples[index]
   return Math.sqrt(sum / Math.max(1, samples.length))
 }
 
+/**
+ * Median of a list of levels; zero when the list is empty.
+ * @param {number[]} values
+ * @returns {number}
+ */
 export function median(values) {
   if (values.length === 0) return 0
   const sorted = [...values].sort((left, right) => left - right)
@@ -51,12 +83,22 @@ export function median(values) {
 }
 /** Energy VAD over fixed frames; `push` returns `start`, `end`, or null. */
 export class VadState {
+  /**
+   * @param {VadOptions} [options]
+   */
   constructor(options) {
     this.silenceMs = options?.silenceMs ?? 700
     this.maxSpeechMs = options?.maxSpeechMs ?? 30000
+    // Initialized here so every field has a type before `reset` owns the values.
+    this.threshold = 0
+    this.speechFrames = 0
+    this.silenceElapsed = 0
+    this.active = false
+    this.startedAt = 0
     this.reset(options?.threshold ?? 0.012)
   }
 
+  /** @param {number} threshold */
   reset(threshold) {
     this.threshold = threshold
     this.speechFrames = 0
@@ -65,8 +107,16 @@ export class VadState {
     this.startedAt = 0
   }
 
+  /** @param {number} threshold */
   setThreshold(threshold) { this.threshold = threshold }
 
+  /**
+   * Feed one frame and report a speech boundary.
+   * @param {number} rms
+   * @param {number} now
+   * @param {number} frameMs
+   * @returns {'start' | 'end' | null}
+   */
   push(rms, now, frameMs) {
     const loud = rms > this.threshold
     if (!this.active) {
@@ -95,13 +145,16 @@ export class VadState {
 // ------------------------------------------------------------------
 
 export class Microphone {
+  /**
+   * @param {MicrophoneOptions} options
+   */
   constructor(options) {
     this.onFrame = options.onFrame
     this.onLost = options.onLost
-    this.stream = undefined
-    this.context = undefined
-    this.processor = undefined
-    this.sink = undefined
+    this.stream = /** @type {MediaStream | undefined} */ (undefined)
+    this.context = /** @type {AudioContext | undefined} */ (undefined)
+    this.processor = /** @type {ScriptProcessorNode | undefined} */ (undefined)
+    this.sink = /** @type {GainNode | undefined} */ (undefined)
     this.sampleRate = 16000
   }
 
@@ -161,12 +214,18 @@ export class Microphone {
   }
 }
 
+/**
+ * Resample captured WebAudio frames to 16 kHz through an offline context.
+ * @param {Float32Array} samples
+ * @param {number} sampleRate
+ * @returns {Promise<Float32Array>}
+ */
 export async function resampleTo16k(samples, sampleRate) {
   if (sampleRate === 16000) return samples
   const length = Math.max(1, Math.floor(samples.length * 16000 / sampleRate))
   const offline = new OfflineAudioContext(1, length, 16000)
   const buffer = offline.createBuffer(1, samples.length, sampleRate)
-  buffer.copyToChannel(samples, 0)
+  buffer.copyToChannel(/** @type {Float32Array<ArrayBuffer>} */ (samples), 0)
   const source = offline.createBufferSource()
   source.buffer = buffer
   source.connect(offline.destination)

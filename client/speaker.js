@@ -1,27 +1,38 @@
+// @ts-check
 /**
  * dsh-lyrics — browser half, speaker: the speech queue behind both the DeepSeek WAV pipe and speechSynthesis.
  *
  * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
  * the generated root client.js. Imports must be relative `./x.js` files or `react`.
  */
+
+/** @typedef {import('./types.js').SpeakerOptions} SpeakerOptions */
+/** @typedef {import('./types.js').SpeakerItem} SpeakerItem */
+/** @typedef {import('./types.js').Settings} Settings */
+
+/**
+ * Queue sentences and play them through one engine at a time.
+ */
 export class Speaker {
+  /** @param {SpeakerOptions} options */
   constructor(options) {
     this.engine = options.engine
     this.getSettings = options.getSettings
     this.onActive = options.onActive
     this.onError = options.onError
     this.fetchSpeech = options.fetchSpeech
-    this.items = []
+    this.items = /** @type {SpeakerItem[]} */ ([])
     this.busy = false
     this.paused = false
-    this.audio = undefined
-    this.currentUrl = undefined
-    this.utterance = undefined
+    this.audio = /** @type {HTMLAudioElement | undefined} */ (undefined)
+    this.currentUrl = /** @type {string | undefined} */ (undefined)
+    this.utterance = /** @type {SpeechSynthesisUtterance | undefined} */ (undefined)
     this.run = 0
-    this.inflight = new Map()
+    this.inflight = /** @type {Map<SpeakerItem, boolean>} */ (new Map())
     this.stopped = false
   }
 
+  /** @param {'deepseek' | 'system'} engine */
   setEngine(engine) {
     if (this.engine === engine) return
     this.stop()
@@ -30,6 +41,7 @@ export class Speaker {
 
   get active() { return this.busy }
 
+  /** @param {string} text */
   enqueue(text) {
     const value = String(text).trim()
     if (value === '') return
@@ -45,6 +57,7 @@ export class Speaker {
     else void this.pumpSystem(item)
   }
 
+  /** @param {SpeakerItem} item */
   async pumpDeepSeek(item) {
     const run = this.run
     this.busy = true
@@ -95,19 +108,20 @@ export class Speaker {
     } catch (error) {
       if (run === this.run) {
         this.busy = false
-        this.onError?.(error)
+        this.onError?.(/** @type {Error} */ (error))
         this.pump()
       }
     }
   }
 
+  /** @param {SpeakerItem} item */
   async pumpSystem(item) {
     const run = this.run
     this.busy = true
     this.onActive?.(true)
     const settings = this.getSettings()
     try {
-      await new Promise((resolve) => {
+      await new Promise((/** @type {(value?: any) => void} */ resolve) => {
         const utterance = new SpeechSynthesisUtterance(item.text)
         utterance.lang = settings.language === 'auto' ? 'zh-CN' : (settings.language === 'yue' ? 'zh-HK' : `${settings.language}-${settings.language === 'zh' ? 'CN' : 'US'}`)
         utterance.rate = settings.rate

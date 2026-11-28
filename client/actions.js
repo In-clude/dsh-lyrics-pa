@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * dsh-lyrics — browser half, actions: status, self-test, voice-mode command, and connection-reset wiring.
  *
@@ -7,8 +8,23 @@
 
 import { errorText } from './format.js'
 
+/** @typedef {import('./types.js').PluginContext} PluginContext */
+/** @typedef {import('./types.js').PluginActions} PluginActions */
+/** @typedef {import('./types.js').EngineStatus} EngineStatus */
+/** @typedef {import('./types.js').SpeechRemote} SpeechRemote */
+/** @typedef {import('./types.js').CommandsRemote} CommandsRemote */
+/** @typedef {import('./types.js').Store} Store */
+
+/**
+ * Wire the browser-side actions the presence and the settings page share.
+ * @param {PluginContext} ctx
+ * @param {Store} store
+ * @returns {PluginActions}
+ */
 export function createActions(ctx, store) {
+  /** @type {SpeechRemote | undefined} */
   let speech
+  /** @type {CommandsRemote | undefined} */
   let commands
   ctx.inject(['remote.speech'], (scope) => {
     speech = scope.remote.speech
@@ -18,6 +34,7 @@ export function createActions(ctx, store) {
     commands = scope.remote.commands
     scope.effect(() => () => { commands = undefined })
   })
+  /** @type {Set<() => void>} */
   const resetListeners = new Set()
   const offReset = ctx.on('connection/reset', () => {
     for (const listener of [...resetListeners]) {
@@ -29,10 +46,16 @@ export function createActions(ctx, store) {
     resetListeners.clear()
   })
 
+  /**
+   * Read the host status route for one Session (or the default route).
+   * @param {string} sessionId
+   * @returns {Promise<EngineStatus | null>}
+   */
   const refreshStatus = async (sessionId) => {
     try {
       const response = await fetch('/api/lyrics/status?sessionId=' + encodeURIComponent(sessionId ?? ''))
       if (!response.ok) throw new Error(`status HTTP ${response.status}`)
+      /** @type {EngineStatus} */
       const status = await response.json()
       store.set({ status })
       return status
@@ -42,6 +65,10 @@ export function createActions(ctx, store) {
     }
   }
 
+  /**
+   * Run the paid TTS → ASR round trip and publish the result for the settings page.
+   * @returns {Promise<void>}
+   */
   const runSelfTest = async () => {
     store.set({ selftest: { status: 'running' } })
     try {
