@@ -15,6 +15,7 @@
     "client.js",
     "client",
     "scripts",
+    "types",
     "cordis.patch.yml",
     "README.md",
     "locale/*.json",
@@ -24,7 +25,7 @@
     "build": "node scripts/build-client.mjs",
     "check": "node --check index.js && node --check client.js",
     "test": "node --test",
-    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json"
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p tsconfig.host.json"
   },
   "dsh": {
     "bundle": {
@@ -42,6 +43,7 @@
     }
   },
   "devDependencies": {
+    "@types/node": "^24.19.4",
     "typescript": "^5.9.3"
   }
 }

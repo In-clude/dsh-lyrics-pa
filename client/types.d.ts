@@ -51,19 +51,11 @@ export interface Settings {
 /** A partial settings update: the store, the settings page, and the engine accept one. */
 export type SettingsPatch = Partial<Settings>
 
-/** One advertised DeepSeek voice. */
-export interface VoiceOption {
-  id: string
-  name: string
-}
-
-/** `GET /api/lyrics/status` payload, as the host route returns it. */
-export interface EngineStatus {
-  llm: { provider: string | null, official: boolean }
-  asr: { deepseek: { available: boolean, source: string | null, reason: string | null } }
-  tts: { deepseek: { available: boolean, voices: VoiceOption[], reason: string | null } }
-  local: { sensevoice: boolean }
-}
+/**
+ * The `/api/lyrics` shapes are shared with the host half; re-export the two this
+ * client touches so `import('./types.js').EngineStatus` keeps working unchanged.
+ */
+export type { EngineStatus, VoiceOption } from '../types/api.js'
 
 /** Per-turn latency numbers shown in the settings page. */
 export interface Latency {

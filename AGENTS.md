@@ -14,6 +14,8 @@ DSH 安装版本：`0.2.2-rc.5`（`connection.fetch`、`settings.section`、`rem
 |---|---|
 | `index.js` | 宿主半：`/voice` 命令、`voice:policy` 提示词 section、DeepSeek 凭据/路由探测、`/api/lyrics/{status,asr,tts,selftest}` 路由 |
 | `client/` | 浏览器半源码：`dict` `format` `settings` `audio` `speaker` `engine` `store` `ui` `actions` `index` 十个 ESM 模块 |
+| `types/api.d.ts` | `/api/lyrics` 契约：`EngineStatus`、`AsrResult`、`SelfTestResult`、`ApiErrorBody`、`TtsRequest`，宿主与浏览器半共用这一份 |
+| `tsconfig.json`、`tsconfig.host.json` | 两套 `checkJs` 门禁：客户端（`client/` + `types/`）与宿主（`index.js` + `types/`） |
 | `scripts/build-client.mjs` | 零依赖构建：把 `client/*.js` 合成单文件 `client.js`（只校验语法与导出） |
 | `client.js` | **生成物**（`window.__ModuleLoader__` 懒工厂格式），由上面的脚本产出，不要手改 |
 | `package.json`、`cordis.patch.yml` | 打包与 Loader 行 |
@@ -39,10 +41,11 @@ node scripts/build-client.mjs   # client/*.js → client.js（改过客户端源
 node --check index.js
 node --check client.js
 node --test                     # 冒烟测试会先重建 client.js
-node node_modules/typescript/bin/tsc -p tsconfig.json   # 类型检查（仅客户端半）
+node node_modules/typescript/bin/tsc -p tsconfig.json        # 类型检查：客户端半
+node node_modules/typescript/bin/tsc -p tsconfig.host.json   # 类型检查：宿主半
 ```
 
-- 类型检查：`tsconfig.json` 只 `include` `client/**/*.js` 与 `client/**/*.d.ts`（`allowJs` + `checkJs` + `strict` + `noEmit`），宿主 `index.js` 与 `tests/` 不在范围内。`client/types.d.ts` 放共享 typedef，`client/react.d.ts` 是最小 ambient `react` 声明（项目不装 `@types/react`）。也可以 `npm run typecheck`。
+- 类型检查分两套，都是 `allowJs` + `checkJs` + `strict` + `noEmit`：`tsconfig.json` 覆盖 `client/**` 与 `types/**`，`tsconfig.host.json` 覆盖 `index.js` 与 `types/**`（`types: ["node"]`，`@types/node` 只在 devDependencies）。`types/api.d.ts` 是两边共用的 `/api/lyrics` 契约；`client/types.d.ts` 只放客户端私有形状并 re-export 契约里用到的两个类型，`client/react.d.ts` 是最小 ambient `react` 声明（项目不装 `@types/react`）。`npm run typecheck` 一次跑两套。
 
 - 安装/重装插件：`plugin_manager` → `install_bundle`（target 传本仓库根目录的绝对路径），确认返回 `application: applied`。
 - 客户端源码（`client/*.js`）改动后：先重建，硬刷新页面（Ctrl+F5）；若页面仍是旧 UI，重启 DSH 以重建 client bundle。
@@ -51,7 +54,7 @@ node node_modules/typescript/bin/tsc -p tsconfig.json   # 类型检查（仅客�
 ## 改动流程
 
 1. 先读相关源文件，再做最小改动；大范围重写前先说明。
-2. 宿主与客户端分开改；客户端先 `node scripts/build-client.mjs`，跑 `tsc -p tsconfig.json`，再跑 `node --test`。
+2. 宿主与客户端分开改；客户端先 `node scripts/build-client.mjs`，再跑两条 `tsc`（或 `npm run typecheck`），最后 `node --test`。改到 `/api/lyrics` 的响应形状时先改 `types/api.d.ts`，两边会一起被检查到。
 3. 涉及语音链路时，明确区分「已在代码/单测层验证」与「需要用户在页面上实测」；不要声称听过真实音频。
 4. 设置页的「自检 TTS → ASR」会真实计费，只由用户手动触发，不要自动跑。
 5. 改完提交 git（仓库已在 `main` 分支初始化）。

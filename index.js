@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * dsh-lyrics — host half.
  *
@@ -13,6 +14,102 @@
  * without the DSH installation's node_modules on its resolution path.
  *
  * @module @local/dsh-lyrics
+ */
+
+/** @typedef {import('./types/api.js').ApiErrorBody} ApiErrorBody */
+/** @typedef {import('./types/api.js').AsrResult} AsrResult */
+/** @typedef {import('./types/api.js').EngineStatus} EngineStatus */
+/** @typedef {import('./types/api.js').SelfTestResult} SelfTestResult */
+
+/** @typedef {'stella' | 'tide'} VoiceId */
+/** @typedef {'asr' | 'tts'} AudioKind */
+
+/**
+ * One resolved DeepSeek credential.
+ * @typedef {object} Auth
+ * @property {'api-key' | 'account'} kind
+ * @property {string} token
+ */
+
+/**
+ * The validated loader row config.
+ * @typedef {object} LyricsConfig
+ * @property {string} section
+ * @property {string} baseUrl
+ */
+
+/**
+ * Mutable per-plugin facts shared by the routes, the command, and the section.
+ * @typedef {object} HostState
+ * @property {Set<string>} active
+ * @property {boolean} accountRejected
+ */
+
+/**
+ * Synthesized WAV bytes plus the upstream content type.
+ * @typedef {object} AudioBytes
+ * @property {Uint8Array} bytes
+ * @property {string} contentType
+ */
+
+/**
+ * Context, config, state, and cancellation one audio call needs.
+ * @typedef {object} AudioCallOptions
+ * @property {HostContext} ctx
+ * @property {LyricsConfig} settings
+ * @property {HostState} state
+ * @property {AbortSignal | undefined} signal
+ */
+
+/**
+ * A timeout-linked abort scope: `timedOut` explains a rejected fetch.
+ * @typedef {object} AbortScope
+ * @property {AbortSignal} signal
+ * @property {() => boolean} timedOut
+ * @property {() => void} dispose
+ */
+
+/**
+ * The Cordis host context this plugin receives. `get` stays loose on purpose:
+ * those service faces are version-dependent DSH internals, so each call site
+ * narrows only the members it actually touches.
+ * @typedef {object} HostContext
+ * @property {(factory: () => unknown, label?: string) => unknown} effect
+ * @property {(names: string[], callback: (scope: any) => void) => void} inject
+ * @property {(service: string) => any} get
+ * @property {{ section: (options: { name: string, order: number, interpolate: boolean, text: (context: { agent?: unknown } | null | undefined) => string }) => unknown }} systemPrompt
+ */
+
+/**
+ * The command service behind `ctx.inject(['commands'])`.
+ * @typedef {object} CommandService
+ * @property {(definition: CommandDefinition) => void} register
+ */
+
+/**
+ * One `/voice` row as the command service expects it.
+ * @typedef {object} CommandDefinition
+ * @property {string} definitionId
+ * @property {string} name
+ * @property {string} description
+ * @property {{ hint: string }} input
+ * @property {boolean} recordInput
+ * @property {(input: { agent?: unknown, rawInput?: unknown }) => { kind: 'success' | 'error', text: string }} handler
+ */
+
+/**
+ * The authenticated fetch carrier behind `ctx.inject(['connection'])`.
+ * @typedef {object} ConnectionService
+ * @property {{ register: (route: RouteRegistration) => unknown }} fetch
+ */
+
+/**
+ * One browser-facing route on the fetch carrier.
+ * @typedef {object} RouteRegistration
+ * @property {string} path
+ * @property {string[]} methods
+ * @property {'buffered' | 'streaming'} requestBody
+ * @property {(request: Request) => Promise<Response>} fetch
  */
 
 export const name = 'dsh-lyrics'
@@ -51,7 +148,10 @@ Keep this conversation responsive by working in the background:
 
 When the transcript is unclear or may be a misrecognition, ask one short question. Reply in the user's language.`
 
-/** Mutable per-plugin facts shared by the routes, the command, and the section. */
+/**
+ * Create the mutable state one plugin instance owns.
+ * @returns {HostState} Empty state: no Session sees the guidance yet.
+ */
 export function createHostState() {
   return {
     /** Session ids whose model sees the voice-mode guidance. */
@@ -63,11 +163,11 @@ export function createHostState() {
 
 /**
  * Validate the loader row config with forgiving defaults.
- * @param config Raw row config.
- * @returns Guidance text and the DeepSeek origin without a trailing slash.
+ * @param {unknown} config Raw row config.
+ * @returns {LyricsConfig} Guidance text and the DeepSeek origin without a trailing slash.
  */
 export function resolveLyricsConfig(config) {
-  const source = config !== null && typeof config === 'object' ? config : {}
+  const source = config !== null && typeof config === 'object' ? /** @type {Record<string, unknown>} */ (config) : {}
   const section = typeof source.section === 'string' && source.section.trim() !== ''
     ? source.section
     : DEFAULT_SECTION
@@ -77,11 +177,23 @@ export function resolveLyricsConfig(config) {
   return { section, baseUrl }
 }
 
+/**
+ * Read the Session id behind a Cordis agent handle.
+ * @param {unknown} agent Agent passed to the section or the command.
+ * @returns {string | undefined} Session id, when the handle carries one.
+ */
 function sessionIdOf(agent) {
-  const id = agent === null || agent === undefined ? undefined : agent.session?.id
+  const record = /** @type {{ session?: { id?: unknown } } | null | undefined} */ (agent)
+  const id = record === null || record === undefined ? undefined : record.session?.id
   return typeof id === 'string' ? id : undefined
 }
 
+/**
+ * Wrap a JSON value in a no-store response.
+ * @param {unknown} value Payload to serialize.
+ * @param {number} [status] HTTP status, 200 by default.
+ * @returns {Response} JSON response.
+ */
 function jsonResponse(value, status = 200) {
   return new Response(JSON.stringify(value), {
     status,
@@ -92,12 +204,24 @@ function jsonResponse(value, status = 200) {
   })
 }
 
+/**
+ * Map one failure onto the shared error body.
+ * @param {number} status HTTP status.
+ * @param {string} code Stable error code.
+ * @param {string} message Human-readable message.
+ * @returns {Response} JSON error response.
+ */
 function errorResponse(status, code, message) {
-  return jsonResponse({ error: { code, message } }, status)
+  return jsonResponse(/** @type {ApiErrorBody} */ ({ error: { code, message } }), status)
 }
 
 /** One mapped upstream failure carried to the response builder. */
 class HttpError extends Error {
+  /**
+   * @param {number} status HTTP status to report.
+   * @param {string} code Stable error code.
+   * @param {string} message Human-readable message.
+   */
   constructor(status, code, message) {
     super(message)
     this.name = 'HttpError'
@@ -106,27 +230,42 @@ class HttpError extends Error {
   }
 }
 
+/**
+ * Turn any thrown value into the mapped error response.
+ * @param {unknown} error Thrown value.
+ * @returns {Response} JSON error response.
+ */
 function failureResponse(error) {
   if (error instanceof HttpError) return errorResponse(error.status, error.code, error.message)
   return errorResponse(500, 'internal', String(error !== null && typeof error === 'object' && 'message' in error ? error.message : error))
 }
 
+/**
+ * Count Unicode code points, so the TTS limit matches what a reader hears.
+ * @param {string} text Text to count.
+ * @returns {number} Code-point count.
+ */
 function charCount(text) {
   let count = 0
   for (const _ of text) count += 1
   return count
 }
 
+/**
+ * Measure the UTF-8 size a request body will have.
+ * @param {string} text Text to measure.
+ * @returns {number} Byte length.
+ */
 function utf8Bytes(text) {
   return new TextEncoder().encode(text).byteLength
 }
 
 /**
  * Resolve a DeepSeek bearer token, preferring an explicit API key.
- * @param ctx Plugin context.
- * @param settings Validated config.
- * @param state Shared plugin state.
- * @returns `{kind:'api-key'|'account', token}`, or undefined when no credential exists.
+ * @param {HostContext} ctx Plugin context.
+ * @param {LyricsConfig} settings Validated config.
+ * @param {HostState} state Shared plugin state.
+ * @returns {Promise<Auth | undefined>} The credential, or undefined when none exists.
  */
 export async function resolveDeepSeekAuth(ctx, settings, state) {
   const credentials = ctx.get('credentials')
@@ -158,9 +297,9 @@ export async function resolveDeepSeekAuth(ctx, settings, state) {
 
 /**
  * Read the provider route the given Session is about to use.
- * @param ctx Plugin context.
- * @param sessionId Session identity from the browser.
- * @returns Provider id such as `deepseek-official`, or null.
+ * @param {HostContext} ctx Plugin context.
+ * @param {string} sessionId Session identity from the browser.
+ * @returns {string | null} Provider id such as `deepseek-official`, or null.
  */
 export function currentProvider(ctx, sessionId) {
   try {
@@ -180,6 +319,12 @@ export function currentProvider(ctx, sessionId) {
   return null
 }
 
+/**
+ * Link one request signal with a fresh timeout.
+ * @param {AbortSignal | undefined} signal Caller cancellation, when it exists.
+ * @param {number} timeoutMs Timeout in milliseconds.
+ * @returns {AbortScope} The linked signal plus its timeout/dispose handles.
+ */
 function linkAbort(signal, timeoutMs) {
   const controller = new AbortController()
   let timedOut = false
@@ -200,10 +345,21 @@ function linkAbort(signal, timeoutMs) {
   }
 }
 
+/**
+ * Wait for a fixed delay.
+ * @param {number} ms Milliseconds.
+ * @returns {Promise<void>} Resolves after the delay.
+ */
 function sleep(ms) {
   return new Promise((resolve) => { setTimeout(resolve, ms) })
 }
 
+/**
+ * Run one upstream request, retrying a single busy answer once.
+ * @param {() => Promise<Response>} run Request factory.
+ * @param {AbortSignal | undefined} signal Linked cancellation signal.
+ * @returns {Promise<Response>} The first usable response.
+ */
 async function requestWithRetry(run, signal) {
   const first = await run()
   if (first.status !== 503 && first.status !== 504) return first
@@ -212,6 +368,14 @@ async function requestWithRetry(run, signal) {
   return await run()
 }
 
+/**
+ * Map one failed upstream response onto an HttpError.
+ * @param {Response} response Failed upstream response.
+ * @param {Auth} auth Credential the call used.
+ * @param {HostState} state Shared plugin state.
+ * @param {AudioKind} kind Which endpoint failed.
+ * @returns {Promise<HttpError>} The mapped error.
+ */
 async function upstreamFailure(response, auth, state, kind) {
   let detail = ''
   try {
@@ -243,10 +407,10 @@ async function upstreamFailure(response, auth, state, kind) {
 
 /**
  * Synthesize one short sentence to WAV bytes through the official endpoint.
- * @param text Text to speak.
- * @param voiceId `stella` or `tide`.
- * @param options Context, settings, state, and cancellation.
- * @returns WAV bytes.
+ * @param {string} text Text to speak.
+ * @param {VoiceId} voiceId `stella` or `tide`.
+ * @param {AudioCallOptions} options Context, settings, state, and cancellation.
+ * @returns {Promise<AudioBytes>} WAV bytes and their content type.
  */
 export async function synthesize(text, voiceId, options) {
   const { ctx, settings, state, signal } = options
@@ -276,9 +440,9 @@ export async function synthesize(text, voiceId, options) {
 
 /**
  * Transcribe one complete WAV recording through the official endpoint.
- * @param bytes 16-bit PCM WAV bytes.
- * @param options Context, settings, state, and cancellation.
- * @returns Text and the provider-reported duration.
+ * @param {Uint8Array} bytes 16-bit PCM WAV bytes.
+ * @param {AudioCallOptions} options Context, settings, state, and cancellation.
+ * @returns {Promise<AsrResult>} Text and the provider-reported duration.
  */
 export async function recognize(bytes, options) {
   const { ctx, settings, state, signal } = options
@@ -298,14 +462,15 @@ export async function recognize(bytes, options) {
     }
     const response = await requestWithRetry(run, scope.signal)
     if (!response.ok) throw await upstreamFailure(response, auth, state, 'asr')
+    /** @type {Record<string, unknown>} */
     let payload
     try {
-      payload = await response.json()
+      payload = /** @type {Record<string, unknown>} */ (await response.json())
     } catch (_invalidJson) {
       throw new HttpError(502, 'invalid-response', 'DeepSeek 语音识别返回了无法解析的结果')
     }
     const text = typeof payload?.text === 'string' ? payload.text : ''
-    const durationMs = Number.isFinite(payload?.duration_ms) ? payload.duration_ms : 0
+    const durationMs = Number.isFinite(payload?.duration_ms) ? /** @type {number} */ (payload.duration_ms) : 0
     return { text, durationMs }
   } catch (error) {
     if (error instanceof HttpError) throw error
@@ -319,11 +484,11 @@ export async function recognize(bytes, options) {
 
 /**
  * `GET /api/lyrics/status` — availability and defaults without network calls.
- * @param request Browser request.
- * @param ctx Plugin context.
- * @param settings Validated config.
- * @param state Shared plugin state.
- * @returns JSON status response.
+ * @param {Request} request Browser request.
+ * @param {HostContext} ctx Plugin context.
+ * @param {LyricsConfig} settings Validated config.
+ * @param {HostState} state Shared plugin state.
+ * @returns {Promise<Response>} JSON status response.
  */
 export async function handleStatus(request, ctx, settings, state) {
   try {
@@ -340,16 +505,16 @@ export async function handleStatus(request, ctx, settings, state) {
     let sensevoice = false
     try {
       const snapshot = ctx.get('speechToText')?.snapshot?.()
-      sensevoice = Array.isArray(snapshot?.providers) && snapshot.providers.some((entry) => entry?.id === 'sensevoice-local')
+      sensevoice = Array.isArray(snapshot?.providers) && snapshot.providers.some((/** @type {{ id?: string }} */ entry) => entry?.id === 'sensevoice-local')
     } catch (_unavailable) {
       sensevoice = false
     }
-    return jsonResponse({
+    return jsonResponse(/** @type {EngineStatus} */ ({
       llm: { provider, official },
       asr: { deepseek: { available, source: auth?.kind ?? null, reason } },
       tts: { deepseek: { available, voices: VOICES, reason } },
       local: { sensevoice },
-    })
+    }))
   } catch (error) {
     return failureResponse(error)
   }
@@ -357,14 +522,15 @@ export async function handleStatus(request, ctx, settings, state) {
 
 /**
  * `POST /api/lyrics/tts` — one short sentence to WAV.
- * @param request Browser request carrying `{text, voiceId}`.
- * @param ctx Plugin context.
- * @param settings Validated config.
- * @param state Shared plugin state.
- * @returns `audio/wav` response or a mapped error.
+ * @param {Request} request Browser request carrying `{text, voiceId}`.
+ * @param {HostContext} ctx Plugin context.
+ * @param {LyricsConfig} settings Validated config.
+ * @param {HostState} state Shared plugin state.
+ * @returns {Promise<Response>} `audio/wav` response or a mapped error.
  */
 export async function handleTts(request, ctx, settings, state) {
   try {
+    /** @type {any} */
     let body
     try {
       body = await request.json()
@@ -392,11 +558,11 @@ export async function handleTts(request, ctx, settings, state) {
 
 /**
  * `POST /api/lyrics/asr` — one complete WAV to text.
- * @param request Browser request carrying the raw WAV body.
- * @param ctx Plugin context.
- * @param settings Validated config.
- * @param state Shared plugin state.
- * @returns JSON `{text, durationMs}` or a mapped error.
+ * @param {Request} request Browser request carrying the raw WAV body.
+ * @param {HostContext} ctx Plugin context.
+ * @param {LyricsConfig} settings Validated config.
+ * @param {HostState} state Shared plugin state.
+ * @returns {Promise<Response>} JSON `{text, durationMs}` or a mapped error.
  */
 export async function handleAsr(request, ctx, settings, state) {
   try {
@@ -417,23 +583,23 @@ export async function handleAsr(request, ctx, settings, state) {
 
 /**
  * `POST /api/lyrics/selftest` — TTS then ASR, a paid but tiny round trip.
- * @param request Browser request.
- * @param ctx Plugin context.
- * @param settings Validated config.
- * @param state Shared plugin state.
- * @returns JSON `{ok, text, ttsBytes, latencyMs}`.
+ * @param {Request} request Browser request.
+ * @param {HostContext} ctx Plugin context.
+ * @param {LyricsConfig} settings Validated config.
+ * @param {HostState} state Shared plugin state.
+ * @returns {Promise<Response>} JSON `{ok, text, ttsBytes, latencyMs}`.
  */
 export async function handleSelftest(request, ctx, settings, state) {
   const started = Date.now()
   try {
     const tts = await synthesize(SELFTEST_SENTENCE, 'stella', { ctx, settings, state, signal: request.signal })
     const asr = await recognize(tts.bytes, { ctx, settings, state, signal: request.signal })
-    return jsonResponse({
+    return jsonResponse(/** @type {SelfTestResult} */ ({
       ok: true,
       text: asr.text,
       ttsBytes: tts.bytes.byteLength,
       latencyMs: Date.now() - started,
-    })
+    }))
   } catch (error) {
     return failureResponse(error)
   }
@@ -441,8 +607,9 @@ export async function handleSelftest(request, ctx, settings, state) {
 
 /**
  * Activate the voice-mode section, the `/voice` command, and the audio routes.
- * @param ctx Plugin context.
- * @param config Loader row config.
+ * @param {HostContext} ctx Plugin context.
+ * @param {unknown} config Loader row config.
+ * @returns {void} Registrations live on the context.
  */
 export function apply(ctx, config) {
   const settings = resolveLyricsConfig(config)
@@ -461,7 +628,8 @@ export function apply(ctx, config) {
   }), 'dsh-lyrics: voice policy section')
 
   ctx.inject(['commands'], (scope) => {
-    scope.commands.register({
+    const commands = /** @type {CommandService} */ (scope.commands)
+    commands.register({
       definitionId: '@local/dsh-lyrics',
       name: 'voice',
       description: '开启或关闭 Lyrics 语音对话模式',
@@ -489,25 +657,26 @@ export function apply(ctx, config) {
   })
 
   ctx.inject(['connection'], (scope) => {
-    scope.effect(() => scope.connection.fetch.register({
+    const connection = /** @type {ConnectionService} */ (scope.connection)
+    scope.effect(() => connection.fetch.register({
       path: '/api/lyrics/status',
       methods: ['GET'],
       requestBody: 'buffered',
       fetch: (request) => handleStatus(request, ctx, settings, state),
     }), 'dsh-lyrics: status route')
-    scope.effect(() => scope.connection.fetch.register({
+    scope.effect(() => connection.fetch.register({
       path: '/api/lyrics/asr',
       methods: ['POST'],
       requestBody: 'streaming',
       fetch: (request) => handleAsr(request, ctx, settings, state),
     }), 'dsh-lyrics: asr route')
-    scope.effect(() => scope.connection.fetch.register({
+    scope.effect(() => connection.fetch.register({
       path: '/api/lyrics/tts',
       methods: ['POST'],
       requestBody: 'buffered',
       fetch: (request) => handleTts(request, ctx, settings, state),
     }), 'dsh-lyrics: tts route')
-    scope.effect(() => scope.connection.fetch.register({
+    scope.effect(() => connection.fetch.register({
       path: '/api/lyrics/selftest',
       methods: ['POST'],
       requestBody: 'buffered',

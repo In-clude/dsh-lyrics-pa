@@ -12,5 +12,5 @@
     "types": [],
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["client/**/*.js", "client/**/*.d.ts"]
+  "include": ["client/**/*.js", "client/**/*.d.ts", "types/**/*.d.ts"]
 }
