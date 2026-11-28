@@ -1,0 +1,3 @@
+- insert:
+    - id: lyrics
+      name: '@local/dsh-lyrics'

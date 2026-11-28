@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Lyrics",
+    "description": "A natural voice companion for DeepSeek Harness: enable it once and it keeps listening, lets you interrupt it, answers briefly like a friend, and hands multi-step work to background subagents while the conversation stays live. Reuses the DeepSeek official ASR/TTS by default (stella/tide voices), with local SenseVoice and the system voice available as alternatives. Open it from the Lyrics entry below the composer; turning it off also removes the voice-mode prompt."
+  }
+}
