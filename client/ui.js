@@ -32,6 +32,7 @@ import { useStore } from './store.js'
  * @property {EngineActions['transcribeLocal']} transcribeLocal
  * @property {EngineActions['setVoiceMode']} setVoiceMode
  * @property {EngineActions['refreshStatus']} refreshStatus
+ * @property {EngineActions['runSelfTest']} runSelfTest
  * @property {(listener: () => void) => (() => void)} [onConnectionReset]
  */
 
@@ -144,12 +145,13 @@ export function LyricsPresence(props) {
     const engine = new VoiceEngine({
       sessionId,
       store: props.store,
-      actions: /** @type {EngineActions} */ ({
+      actions: {
         hasSpeech: props.hasSpeech,
         transcribeLocal: props.transcribeLocal,
         setVoiceMode: props.setVoiceMode,
         refreshStatus: props.refreshStatus,
-      }),
+        runSelfTest: props.runSelfTest,
+      },
       translate: (key) => translateRef.current(key),
       submitText: (text) => {
         inputActions.setDraft(text)
