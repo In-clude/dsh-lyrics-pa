@@ -49,6 +49,7 @@ node node_modules/typescript/bin/tsc -p tsconfig.host.json --noEmit     # 类型
 ```
 
 - 类型检查分两套：`tsconfig.json` 对 `client/**` + `types/**` 做 `allowJs` + `checkJs` + `strict` + `noEmit`；`tsconfig.host.json` 是宿主 `host/**/*.ts` 的构建配置（`strict`、`outDir: dist`、`types: ["node"]`），加 `--noEmit` 即纯检查。`types/api.d.ts` 是两边共用的 `/api/lyrics` 契约；`client/types.d.ts` 只放客户端私有形状并 re-export 契约里用到的两个类型，`client/react.d.ts` 是最小 ambient `react` 声明（项目不装 `@types/react`）。`npm run typecheck` 一次跑两套。
+- **类型检查是测试门禁**：`tests/typecheck.test.mjs` 用 TypeScript 编译器 API 跑这两套 tsconfig，`node --test` 就会执行；有类型错误测试直接失败（没装 `node_modules` 时该测试 skip 而不是失败）。
 - 宿主产物为什么不直接 `outDir: "."`：tsc 会无条件排除 `outDir`，所以先出到 `dist/`，再由 `scripts/stamp-host.mjs` 发布成根 `index.js` 并补生成头（`dist/` 已 gitignore，发布后删除）。
 
 - 安装/重装插件：`plugin_manager` → `install_bundle`（target 传本仓库根目录的绝对路径），确认返回 `application: applied`。
