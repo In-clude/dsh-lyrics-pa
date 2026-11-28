@@ -14,6 +14,7 @@
     "index.js",
     "client.js",
     "client",
+    "host",
     "scripts",
     "types",
     "cordis.patch.yml",
@@ -22,10 +23,12 @@
     "icon.svg"
   ],
   "scripts": {
-    "build": "node scripts/build-client.mjs",
+    "build": "node scripts/build-client.mjs && node node_modules/typescript/bin/tsc -p tsconfig.host.json && node scripts/stamp-host.mjs",
+    "build:client": "node scripts/build-client.mjs",
+    "build:host": "node node_modules/typescript/bin/tsc -p tsconfig.host.json && node scripts/stamp-host.mjs",
     "check": "node --check index.js && node --check client.js",
     "test": "node --test",
-    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p tsconfig.host.json"
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p tsconfig.host.json --noEmit"
   },
   "dsh": {
     "bundle": {

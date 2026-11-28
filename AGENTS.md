@@ -12,12 +12,13 @@ DSH 安装版本：`0.2.2-rc.5`（`connection.fetch`、`settings.section`、`rem
 
 | 路径 | 职责 |
 |---|---|
-| `index.js` | 宿主半：`/voice` 命令、`voice:policy` 提示词 section、DeepSeek 凭据/路由探测、`/api/lyrics/{status,asr,tts,selftest}` 路由 |
+| `host/index.ts` | 宿主半源码（TypeScript）：`/voice` 命令、`voice:policy` 提示词 section、DeepSeek 凭据/路由探测、`/api/lyrics/{status,asr,tts,selftest}` 路由 |
 | `client/` | 浏览器半源码：`dict` `format` `settings` `audio` `speaker` `engine` `store` `ui` `actions` `index` 十个 ESM 模块 |
 | `types/api.d.ts` | `/api/lyrics` 契约：`EngineStatus`、`AsrResult`、`SelfTestResult`、`ApiErrorBody`、`TtsRequest`，宿主与浏览器半共用这一份 |
-| `tsconfig.json`、`tsconfig.host.json` | 两套 `checkJs` 门禁：客户端（`client/` + `types/`）与宿主（`index.js` + `types/`） |
-| `scripts/build-client.mjs` | 零依赖构建：把 `client/*.js` 合成单文件 `client.js`（只校验语法与导出） |
-| `client.js` | **生成物**（`window.__ModuleLoader__` 懒工厂格式），由上面的脚本产出，不要手改 |
+| `tsconfig.json`、`tsconfig.host.json` | 两套门禁：客户端 `checkJs`（`client/` + `types/`）与宿主 `tsc` 构建配置（`host/*.ts`，`--noEmit` 即类型检查） |
+| `scripts/build-client.mjs`、`scripts/stamp-host.mjs` | 零依赖构建：前者把 `client/*.js` 合成 `client.js`，后者把 tsc 产出的 `dist/index.js` 发布成根 `index.js` 并加生成头 |
+| `index.js` | **生成物**（宿主半，由 `host/index.ts` 经 tsc 产出），不要手改 |
+| `client.js` | **生成物**（`window.__ModuleLoader__` 懒工厂格式），由构建脚本产出，不要手改 |
 | `package.json`、`cordis.patch.yml` | 打包与 Loader 行 |
 | `locale/{zh,en}.json`、`icon.svg` | 插件管理器展示 |
 | `tests/` | `node:test` 单元测试（宿主 + 各客户端纯逻辑模块 + 产物冒烟） |
@@ -25,7 +26,7 @@ DSH 安装版本：`0.2.2-rc.5`（`connection.fetch`、`settings.section`、`rem
 
 ## 硬约束
 
-1. **宿主 `index.js` 不引入任何 npm 依赖**：只用 Node 全局 `fetch` / `FormData` / `Blob` / `AbortSignal`。这是为了让 `link:` 安装的插件不依赖安装目录的 `node_modules` 解析。
+1. **宿主产物 `index.js` 不引入任何运行时依赖**：它由 `host/index.ts` 编译而来，`index.ts` 里唯一的 import 是 `import type`（会被擦除）；运行时只用 Node 全局 `fetch` / `FormData` / `Blob` / `AbortSignal`。这是为了让 `link:` 安装的插件不依赖安装目录的 `node_modules` 解析。
 2. **浏览器半源码在 `client/` 多文件，产物 `client.js` 必须单文件**：宿主把 `exports["./client"]` 当文本原样下发，所以只有 `scripts/build-client.mjs` 能产出它；改源码后必须重建，不要手改产物。客户端只通过模块表 `require('react')`；不要 import 任何 DSH Client 包（`verification.md` 明确要求）。不使用 JSX，构建脚本只认相对 import、`react` 入口与 `export function/class/const`。
 3. **不手工改 profile**（`package.json` / `cordis.patch.yml`）；安装/更新用 `plugin_manager` 的 `install_bundle`（target 为项目绝对目录）。
 4. **设置只放在系统设置页**：`settings.section` 的 `id: lyrics`、`label: 'Lyrics'`；输入框旁的 Presence 只做开关/状态/停止/继续朗读，不要重新加设置面板。
@@ -38,23 +39,27 @@ DSH 安装版本：`0.2.2-rc.5`（`connection.fetch`、`settings.section`、`rem
 
 ```bash
 node scripts/build-client.mjs   # client/*.js → client.js（改过客户端源码就必须跑）
+npm run build:host              # host/index.ts → index.js（tsc + stamp）
+npm run build                   # 两条都跑
 node --check index.js
 node --check client.js
 node --test                     # 冒烟测试会先重建 client.js
-node node_modules/typescript/bin/tsc -p tsconfig.json        # 类型检查：客户端半
-node node_modules/typescript/bin/tsc -p tsconfig.host.json   # 类型检查：宿主半
+node node_modules/typescript/bin/tsc -p tsconfig.json                    # 类型检查：客户端半
+node node_modules/typescript/bin/tsc -p tsconfig.host.json --noEmit     # 类型检查：宿主半
 ```
 
-- 类型检查分两套，都是 `allowJs` + `checkJs` + `strict` + `noEmit`：`tsconfig.json` 覆盖 `client/**` 与 `types/**`，`tsconfig.host.json` 覆盖 `index.js` 与 `types/**`（`types: ["node"]`，`@types/node` 只在 devDependencies）。`types/api.d.ts` 是两边共用的 `/api/lyrics` 契约；`client/types.d.ts` 只放客户端私有形状并 re-export 契约里用到的两个类型，`client/react.d.ts` 是最小 ambient `react` 声明（项目不装 `@types/react`）。`npm run typecheck` 一次跑两套。
+- 类型检查分两套：`tsconfig.json` 对 `client/**` + `types/**` 做 `allowJs` + `checkJs` + `strict` + `noEmit`；`tsconfig.host.json` 是宿主 `host/**/*.ts` 的构建配置（`strict`、`outDir: dist`、`types: ["node"]`），加 `--noEmit` 即纯检查。`types/api.d.ts` 是两边共用的 `/api/lyrics` 契约；`client/types.d.ts` 只放客户端私有形状并 re-export 契约里用到的两个类型，`client/react.d.ts` 是最小 ambient `react` 声明（项目不装 `@types/react`）。`npm run typecheck` 一次跑两套。
+- 宿主产物为什么不直接 `outDir: "."`：tsc 会无条件排除 `outDir`，所以先出到 `dist/`，再由 `scripts/stamp-host.mjs` 发布成根 `index.js` 并补生成头（`dist/` 已 gitignore，发布后删除）。
 
 - 安装/重装插件：`plugin_manager` → `install_bundle`（target 传本仓库根目录的绝对路径），确认返回 `application: applied`。
 - 客户端源码（`client/*.js`）改动后：先重建，硬刷新页面（Ctrl+F5）；若页面仍是旧 UI，重启 DSH 以重建 client bundle。
+- 宿主源码（`host/index.ts`）改动后：`npm run build:host` 生成 `index.js`；DSH 会重启该 Loader 行，必要时重启 DSH。
 - 验证宿主行与客户端插槽：`cordis_inspect_query`（host `Config.listConfigs`、client `Slots.listSubTree`，根 `conversation.composer.dock` / `settings.section`）。
 
 ## 改动流程
 
 1. 先读相关源文件，再做最小改动；大范围重写前先说明。
-2. 宿主与客户端分开改；客户端先 `node scripts/build-client.mjs`，再跑两条 `tsc`（或 `npm run typecheck`），最后 `node --test`。改到 `/api/lyrics` 的响应形状时先改 `types/api.d.ts`，两边会一起被检查到。
+2. 宿主与客户端分开改：宿主改 `host/index.ts` 后跑 `npm run build:host`（`index.js` 是产物）；客户端改 `client/*.js` 后跑 `node scripts/build-client.mjs`。然后跑两条 `tsc`（或 `npm run typecheck`），最后 `node --test`。改到 `/api/lyrics` 的响应形状时先改 `types/api.d.ts`，两边会一起被检查到。
 3. 涉及语音链路时，明确区分「已在代码/单测层验证」与「需要用户在页面上实测」；不要声称听过真实音频。
 4. 设置页的「自检 TTS → ASR」会真实计费，只由用户手动触发，不要自动跑。
 5. 改完提交 git（仓库已在 `main` 分支初始化）。

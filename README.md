@@ -55,16 +55,18 @@
 
 ## 开发
 
-客户端源码在 `client/`（按职责拆成 dict / format / settings / audio / speaker / engine / store / ui / actions / index 十个模块）。DSH 只接受单文件客户端产物，所以根目录的 `client.js` 是**生成物**，不要手改：
+两侧源码与产物分开：宿主源码是 `host/index.ts`，客户端源码在 `client/`（按职责拆成 dict / format / settings / audio / speaker / engine / store / ui / actions / index 十个模块）。根目录的 `index.js` 与 `client.js` 都是**生成物**，不要手改：
 
 ```bash
-node scripts/build-client.mjs   # 由 client/*.js 生成 client.js
+npm run build:host              # host/index.ts → index.js（tsc + stamp）
+node scripts/build-client.mjs   # client/*.js → client.js
+npm run build                   # 两条都跑
 node --check index.js
 node --check client.js
 node --test                     # 会先重建 client.js
-npm run typecheck               # 两套 tsc --checkJs：客户端半 + 宿主半
+npm run typecheck               # 两套 tsc：客户端 checkJs + 宿主 --noEmit
 ```
 
-两边都用 JSDoc + `tsc --checkJs`（`strict` 全开、`noEmit`），需要 `npm install` 一次（`typescript`、`@types/node` 只在 devDependencies，运行时不用）：客户端在 `tsconfig.json`（覆盖 `client/`），宿主在 `tsconfig.host.json`（覆盖 `index.js`）。`/api/lyrics` 的响应形状写在 `types/api.d.ts` 里，两边共用同一份定义；客户端私有形状在 `client/types.d.ts`，`react` 由最小的 `client/react.d.ts` 声明，不引入 `@types/react`。
+宿主是真正的 TypeScript（`strict`），`index.js` 由 `tsc -p tsconfig.host.json` 产出并加上生成头；客户端仍是 JS + JSDoc（`allowJs` + `checkJs`，同样 `strict`）。需要 `npm install` 一次（`typescript`、`@types/node` 只在 devDependencies，运行时不用）。`/api/lyrics` 的响应形状写在 `types/api.d.ts` 里，两边共用同一份定义；客户端私有形状在 `client/types.d.ts`，`react` 由最小的 `client/react.d.ts` 声明，不引入 `@types/react`。
 
-构建脚本只用 Node 内置模块（`node:vm` 做语法校验），没有 npm 依赖；它接受的语法只有相对 import、`react` 模块表入口，以及 `export function / class / const`。宿主 `index.js` 同样不引入任何 npm 依赖（只用 Node 全局 `fetch` / `FormData` / `Blob`）。适配 DSH `0.2.2-rc.5`（`connection.fetch`、`systemPrompt.section`、`remote.commands` 等实验性/内部接口可能随版本变化）。
+两个构建脚本只用 Node 内置模块（`node:vm` 做语法校验），没有 npm 依赖；客户端构建接受的语法只有相对 import、`react` 模块表入口，以及 `export function / class / const`。生成的 `index.js` 唯一一个 import 是 `import type`（已被擦除），运行时只用 Node 全局 `fetch` / `FormData` / `Blob`。适配 DSH `0.2.2-rc.5`（`connection.fetch`、`systemPrompt.section`、`remote.commands` 等实验性/内部接口可能随版本变化）。

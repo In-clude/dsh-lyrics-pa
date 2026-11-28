@@ -1,16 +1,18 @@
 {
   "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
-    "noEmit": true,
     "strict": true,
+    "noEmit": false,
+    "rootDir": "host",
+    "outDir": "dist",
     "target": "ES2023",
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "lib": ["ES2023"],
     "types": ["node"],
     "skipLibCheck": true,
+    "declaration": false,
+    "sourceMap": false,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["index.js", "types/**/*.d.ts"]
+  "include": ["host/**/*.ts"]
 }
