@@ -13,7 +13,7 @@ DSH 安装版本：`0.2.2-rc.5`（`connection.fetch`、`settings.section`、`rem
 | 路径 | 职责 |
 |---|---|
 | `host/index.ts` | 宿主半源码（TypeScript）：`/voice` 命令、`voice:policy` 提示词 section、DeepSeek 凭据/路由探测、`/api/lyrics/{status,asr,tts,selftest}` 路由 |
-| `client/` | 浏览器半源码：`dict` `format` `settings` `audio` `speaker` `engine` `store` `ui` `actions` `index` 十个 ESM 模块 |
+| `client/` | 浏览器半源码：`dict` `format` `settings` `audio` `speaker` `engine` `store` `registry` `ui` `actions` `index` 十一个 ESM 模块 |
 | `types/api.d.ts` | `/api/lyrics` 契约：`EngineStatus`、`AsrResult`、`SelfTestResult`、`ApiErrorBody`、`TtsRequest`，宿主与浏览器半共用这一份 |
 | `tsconfig.json`、`tsconfig.host.json` | 两套门禁：客户端 `checkJs`（`client/` + `types/`）与宿主 `tsc` 构建配置（`host/*.ts`，`--noEmit` 即类型检查） |
 | `scripts/build-client.mjs`、`scripts/stamp-host.mjs` | 零依赖构建：前者把 `client/*.js` 合成 `client.js`，后者把 tsc 产出的 `dist/index.js` 发布成根 `index.js` 并加生成头 |
@@ -55,7 +55,7 @@ node node_modules/typescript/bin/tsc -p tsconfig.host.json --noEmit     # 类型
 - 安装/重装插件：`plugin_manager` → `install_bundle`（target 传本仓库根目录的绝对路径），确认返回 `application: applied`。
 - 客户端源码（`client/*.js`）改动后：先重建，硬刷新页面（Ctrl+F5）；若页面仍是旧 UI，重启 DSH 以重建 client bundle。
 - 宿主源码（`host/index.ts`）改动后：`npm run build:host` 生成 `index.js`；DSH 会重启该 Loader 行，必要时重启 DSH。
-- 验证宿主行与客户端插槽：`cordis_inspect_query`（host `Config.listConfigs`、client `Slots.listSubTree`，根 `conversation.composer.dock` / `settings.section`）。
+- 验证宿主行与客户端插槽：`cordis_inspect_query`（host `Config.listConfigs`、client `Slots.listSubTree`，根 `conversation.composer.dock` / `conversation.hero.options` / `settings.section`）。
 
 ## 改动流程
 

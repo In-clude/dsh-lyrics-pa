@@ -10,6 +10,7 @@
  *   client/format.js
  *   client/settings.js
  *   client/engine.js
+ *   client/registry.js
  *   client/audio.js
  *   client/speaker.js
  *
@@ -49,7 +50,7 @@ window.__ModuleLoader__.load({
       const { NS, DICT } = __require('dict')
       const { createActions } = __require('actions')
       const { createStore } = __require('store')
-      const { injectStyles, LyricsPresence, LyricsSectionIcon, LyricsSettings } = __require('ui')
+      const { injectStyles, LyricsPresence, LyricsHeroButton, LyricsSectionIcon, LyricsSettings } = __require('ui')
 
       /** @typedef {import('./types.js').PluginContext} PluginContext */
 
@@ -57,7 +58,7 @@ window.__ModuleLoader__.load({
       const inject = ['remote', 'slots', 'locale']
 
       /**
-       * Register the locale, the styles, and the three slot occupants.
+       * Register the locale, the styles, and the four slot occupants.
        * @param {PluginContext} ctx
        * @returns {void}
        */
@@ -73,6 +74,13 @@ window.__ModuleLoader__.load({
           locale: NS,
           inject: () => actions,
         }, LyricsPresence))
+        ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+          name: 'conversation.hero.options',
+          id: 'lyrics',
+          order: 6,
+          locale: NS,
+          inject: () => actions,
+        }, LyricsHeroButton))
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: 'lyrics',
@@ -485,6 +493,7 @@ window.__ModuleLoader__.load({
       const { DICT } = __require('dict')
       const { normalizeSettings } = __require('settings')
       const { VoiceEngine } = __require('engine')
+      const { engineRegistry } = __require('registry')
       const { useStore } = __require('store')
 
       /** @typedef {import('./types.js').EngineActions} EngineActions */
@@ -495,7 +504,9 @@ window.__ModuleLoader__.load({
       /** @typedef {import('./types.js').TranslateFn} TranslateFn */
 
       /**
-       * Props the composer-dock slot injects into the presence.
+       * Props a voice seat receives: the start-screen chip (`conversation.hero.options`)
+       * and the composer presence (`conversation.composer.dock`) get the same standard
+       * Session props plus the plugin's injected actions.
        * @typedef {object} PresenceProps
        * @property {string} sessionId
        * @property {Store} store
@@ -582,10 +593,20 @@ window.__ModuleLoader__.load({
         .lyrics-button:hover { border-color: var(--dsw-alias-border-l2); }
         .lyrics-alert { color: var(--dsw-alias-state-error-primary); }
         .lyrics-hint { color: var(--dsw-alias-label-secondary); opacity: .8; }
+        .lyrics-hero { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+        .lyrics-hero-button { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 180ms ease, color 180ms ease; }
+        .lyrics-hero-button:hover { background: var(--dsw-alias-bg-layer-2); }
+        .lyrics-hero-button[data-active="true"] { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); }
+        .lyrics-hero-icon { display: inline-flex; flex: none; }
+        .lyrics-hero-button[data-active="true"] .lyrics-hero-icon { animation: lyrics-breathe 2.6s ease-in-out infinite; }
+        .lyrics-hero-button[data-phase="requesting"] .lyrics-hero-icon, .lyrics-hero-button[data-phase="arming"] .lyrics-hero-icon, .lyrics-hero-button[data-phase="transcribing"] .lyrics-hero-icon { animation: lyrics-pulse 1.4s ease-in-out infinite; }
+        .lyrics-hero-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        .lyrics-hero-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); animation: lyrics-pulse 1.4s ease-in-out infinite; }
+        .lyrics-hero-error { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-state-error-primary); font-size: 12px; }
         @keyframes lyrics-breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.9); opacity: .65; } }
         @keyframes lyrics-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
         @media (prefers-reduced-motion: reduce) {
-          .lyrics-orb, .lyrics-orb[data-phase] { animation: none; }
+          .lyrics-orb, .lyrics-orb[data-phase], .lyrics-hero-button[data-phase] .lyrics-hero-icon, .lyrics-hero-dot { animation: none; }
         }
       `
 
@@ -600,24 +621,33 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * The composer-dock presence: one voice engine per Session plus its controls.
-       * @param {PresenceProps} props
-       * @returns {any}
+       * The chat projection plus the Session badges a seat mirrors onto the engine.
+       * @typedef {import('./types.js').ChatSnapshot & { running: boolean, pending: number }} VoiceView
        */
-      function LyricsPresence(props) {
-        const { sessionId, inputActions, useChat, useSession, t } = props
+
+      /**
+       * Bind one seat to the Session's shared engine: the first seat creates it, any
+       * later seat adopts it, and the engine's chat/Session view stays current.
+       * @param {PresenceProps} props
+       * @param {VoiceView} view
+       * @returns {{ snap: Snapshot, engineRef: { current: VoiceEngine | null } }}
+       */
+      function useVoice(props, view) {
+        const { sessionId } = props
         const [snap, setSnap] = React.useState(initialSnapshot)
+        /** @type {{ current: VoiceEngine | null }} */
         const engineRef = React.useRef(null)
-        const partial = useChat(snapshot => snapshot.legacy.partial)
-        const nodes = useChat(snapshot => snapshot.legacy.nodes)
-        const running = useSession(snapshot => snapshot.running)
-        const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
-        const translate = React.useCallback((key) => (typeof t === 'function' ? t(key) : (DICT.zh[key] ?? key)), [t])
-        const translateRef = React.useRef(translate)
-        translateRef.current = translate
+        const translate = React.useCallback(
+          (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
+          [props.t],
+        )
+        const latest = React.useRef({ props, view, translate })
+        latest.current = { props, view, translate }
 
         React.useEffect(() => {
-          const engine = new VoiceEngine({
+          /** @param {Snapshot} next */
+          const listener = (next) => { setSnap(next) }
+          const acquired = engineRegistry.acquire(sessionId, (broadcast) => new VoiceEngine({
             sessionId,
             store: props.store,
             actions: {
@@ -627,33 +657,37 @@ window.__ModuleLoader__.load({
               refreshStatus: props.refreshStatus,
               runSelfTest: props.runSelfTest,
             },
-            translate: (key) => translateRef.current(key),
+            translate: (key) => latest.current.translate(key),
             submitText: (text) => {
-              inputActions.setDraft(text)
-              inputActions.submit()
+              const actions = latest.current.props.inputActions
+              actions.setDraft(text)
+              actions.submit()
             },
-            onState: (next) => { setSnap(next) },
-          })
-          engineRef.current = engine
-          engine.init({ partial, nodes })
-          void engine.cleanupStaleMode()
-          const unsubscribe = props.onConnectionReset?.(() => { void engineRef.current?.rearm() })
-          return () => {
-            unsubscribe?.()
-            engineRef.current = null
-            void engine.destroy()
+            onState: broadcast,
+          }), listener)
+          engineRef.current = acquired.engine
+          if (acquired.created) {
+            const current = latest.current.view
+            acquired.engine.init({ partial: current.partial, nodes: current.nodes })
+            void acquired.engine.cleanupStaleMode()
           }
-          // The presence owns one engine per Session; chat updates are synced below.
+          const offReset = props.onConnectionReset?.(() => { void acquired.engine.rearm() })
+          return () => {
+            offReset?.()
+            engineRef.current = null
+            engineRegistry.release(sessionId, listener)
+          }
+          // The Session owns the engine; the registry hands it between seats.
           // eslint-disable-next-line react-hooks/exhaustive-deps
         }, [sessionId])
 
         React.useEffect(() => {
-          engineRef.current?.onSession({ running, pending })
-        }, [running, pending])
+          engineRef.current?.onSession({ running: view.running, pending: view.pending })
+        }, [view.running, view.pending])
 
         React.useEffect(() => {
-          engineRef.current?.onChat({ partial, nodes })
-        }, [partial, nodes])
+          engineRef.current?.onChat({ partial: view.partial, nodes: view.nodes })
+        }, [view.partial, view.nodes])
 
         React.useEffect(() => {
           const onVisibility = () => {
@@ -672,6 +706,95 @@ window.__ModuleLoader__.load({
           document.addEventListener('keydown', onKey)
           return () => document.removeEventListener('keydown', onKey)
         }, [])
+
+        return { snap, engineRef }
+      }
+
+      /**
+       * Start, continue, or close the shared engine from whichever seat is showing.
+       * @param {{ current: VoiceEngine | null }} engineRef
+       * @param {Snapshot} snap
+       * @returns {void}
+       */
+      function toggleVoice(engineRef, snap) {
+        const engine = engineRef.current
+        if (engine === null) return
+        if (!snap.enabled) { void engine.enable(); return }
+        if (snap.phase === 'idle') { void engine.resume(); return }
+        void engine.disable()
+      }
+
+      /** The desktop microphone glyph of the start-screen chip. */
+      const MIC_ICON = h('svg', {
+        viewBox: '0 0 24 24',
+        width: 16,
+        height: 16,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.8,
+        'aria-hidden': 'true',
+      },
+      h('rect', { x: 9, y: 3.5, width: 6, height: 10, rx: 3 }),
+      h('path', { d: 'M5.5 11.5a6.5 6.5 0 0 0 13 0', strokeLinecap: 'round' }),
+      h('path', { d: 'M12 18v3', strokeLinecap: 'round' }))
+
+      /**
+       * The start-screen chip: the same voice loop as the docked presence, compact
+       * enough to share the New Session row with the workspace and preset chips.
+       * @param {PresenceProps} props
+       * @returns {any}
+       */
+      function LyricsHeroButton(props) {
+        const { useChat, useSession } = props
+        const partial = useChat(snapshot => snapshot.legacy.partial)
+        const nodes = useChat(snapshot => snapshot.legacy.nodes)
+        const running = useSession(snapshot => snapshot.running)
+        const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
+        const translate = React.useCallback(
+          (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
+          [props.t],
+        )
+        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending })
+        const active = snap.enabled
+        const phase = snap.phase
+        const label = active ? translate('phase.' + phase) : translate('open')
+        const title = !active ? translate('startLabel') : (phase === 'idle' ? translate('continue') : translate('close'))
+
+        return h('div', { className: 'lyrics-hero' },
+          h('button', {
+            type: 'button',
+            className: 'lyrics-hero-button',
+            'data-active': String(active),
+            'data-phase': phase,
+            'aria-pressed': active,
+            'aria-label': title,
+            title,
+            onClick: () => toggleVoice(engineRef, snap),
+          },
+          h('span', { className: 'lyrics-hero-icon' }, MIC_ICON),
+          h('span', { className: 'lyrics-hero-label' }, label),
+          ),
+          active ? h('span', { className: 'lyrics-hero-dot', 'aria-hidden': 'true' }) : null,
+          snap.error !== '' ? h('span', { className: 'lyrics-hero-error', role: 'alert', title: snap.error }, snap.error) : null,
+        )
+      }
+
+      /**
+       * The composer-dock presence: the Session's voice state plus its full controls.
+       * @param {PresenceProps} props
+       * @returns {any}
+       */
+      function LyricsPresence(props) {
+        const { useChat, useSession } = props
+        const partial = useChat(snapshot => snapshot.legacy.partial)
+        const nodes = useChat(snapshot => snapshot.legacy.nodes)
+        const running = useSession(snapshot => snapshot.running)
+        const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
+        const translate = React.useCallback(
+          (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
+          [props.t],
+        )
+        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending })
 
         const phase = snap.phase
         const active = snap.enabled
@@ -889,7 +1012,7 @@ window.__ModuleLoader__.load({
         )
       }
 
-      Object.assign(exports, { initialSnapshot, LyricsPresence, injectStyles, LyricsSectionIcon, LyricsSettings })
+      Object.assign(exports, { initialSnapshot, LyricsHeroButton, LyricsPresence, injectStyles, LyricsSectionIcon, LyricsSettings })
     })
     modules.set('format', (exports) => {
       // @ts-check
@@ -1988,6 +2111,112 @@ window.__ModuleLoader__.load({
       }
 
       Object.assign(exports, { VoiceEngine })
+    })
+    modules.set('registry', (exports) => {
+      // @ts-check
+      /**
+       * dsh-lyrics — browser half, registry: one live voice engine per Session, shared by the
+       * start-screen button and the composer presence.
+       *
+       * The blank New Session screen and the docked conversation show two different seats for
+       * the same voice loop: the first utterance turns the blank draft into an active
+       * conversation, which swaps the hero button for the docked presence. A short grace
+       * window lets the incoming seat adopt the running engine, so the microphone, the host
+       * voice mode, and the in-flight turn survive that hand-off instead of being torn down
+       * and re-requested.
+       *
+       * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
+       * the generated root client.js. This module imports nothing at runtime so the registry
+       * can be unit-tested without the browser module table.
+       */
+
+      /** @typedef {import('./engine.js').VoiceEngine} VoiceEngine */
+      /** @typedef {import('./types.js').Snapshot} Snapshot */
+
+      /** How long an engine nobody is bound to survives before it is destroyed. */
+      const DESTROY_GRACE_MS = 1500
+
+      /**
+       * One Session's shared engine and the seats currently bound to it.
+       * @typedef {object} RegistryEntry
+       * @property {VoiceEngine} engine
+       * @property {Set<(snapshot: Snapshot) => void>} listeners
+       * @property {number} users
+       * @property {ReturnType<typeof setTimeout> | null} timer
+       */
+
+      /**
+       * Create an engine registry. The Session page uses the module-level instance below;
+       * tests create their own with a short grace window.
+       * @param {number} [graceMs] milliseconds an unbound engine survives, defaults to DESTROY_GRACE_MS.
+       * @returns {{
+       *   acquire: (
+       *     sessionId: string,
+       *     create: (broadcast: (snapshot: Snapshot) => void) => VoiceEngine,
+       *     listener: (snapshot: Snapshot) => void,
+       *   ) => { engine: VoiceEngine, created: boolean },
+       *   release: (sessionId: string, listener: (snapshot: Snapshot) => void) => void,
+       *   has: (sessionId: string) => boolean,
+       *   size: () => number,
+       * }}
+       */
+      function createEngineRegistry(graceMs = DESTROY_GRACE_MS) {
+        /** @type {Map<string, RegistryEntry>} */
+        const entries = new Map()
+
+        return {
+          acquire(sessionId, create, listener) {
+            let entry = entries.get(sessionId)
+            let created = false
+            if (entry === undefined) {
+              /** @type {Set<(snapshot: Snapshot) => void>} */
+              const listeners = new Set()
+              const engine = create((snapshot) => {
+                for (const notify of [...listeners]) {
+                  try { notify(snapshot) } catch (_unavailable) { /* one seat's failure never stops the engine */ }
+                }
+              })
+              entry = { engine, listeners, users: 0, timer: null }
+              entries.set(sessionId, entry)
+              created = true
+            }
+            if (entry.timer !== null) {
+              clearTimeout(entry.timer)
+              entry.timer = null
+            }
+            entry.users += 1
+            entry.listeners.add(listener)
+            try { listener(entry.engine.snapshot()) } catch (_unavailable) { /* a seat that cannot render the snapshot still owns no engine change */ }
+            return { engine: entry.engine, created }
+          },
+
+          release(sessionId, listener) {
+            const entry = entries.get(sessionId)
+            if (entry === undefined) return
+            entry.listeners.delete(listener)
+            entry.users = Math.max(0, entry.users - 1)
+            if (entry.users > 0) return
+            entry.timer = setTimeout(() => {
+              entry.timer = null
+              entries.delete(sessionId)
+              void entry.engine.destroy()
+            }, Math.max(0, graceMs))
+          },
+
+          has(sessionId) {
+            return entries.has(sessionId)
+          },
+
+          size() {
+            return entries.size
+          },
+        }
+      }
+
+      /** The page's registry: one per browser half, not per component. */
+      const engineRegistry = createEngineRegistry()
+
+      Object.assign(exports, { DESTROY_GRACE_MS, createEngineRegistry, engineRegistry })
     })
     modules.set('audio', (exports) => {
       // @ts-check

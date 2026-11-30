@@ -9,7 +9,7 @@
 import { NS, DICT } from './dict.js'
 import { createActions } from './actions.js'
 import { createStore } from './store.js'
-import { injectStyles, LyricsPresence, LyricsSectionIcon, LyricsSettings } from './ui.js'
+import { injectStyles, LyricsPresence, LyricsHeroButton, LyricsSectionIcon, LyricsSettings } from './ui.js'
 
 /** @typedef {import('./types.js').PluginContext} PluginContext */
 
@@ -17,7 +17,7 @@ import { injectStyles, LyricsPresence, LyricsSectionIcon, LyricsSettings } from 
 export const inject = ['remote', 'slots', 'locale']
 
 /**
- * Register the locale, the styles, and the three slot occupants.
+ * Register the locale, the styles, and the four slot occupants.
  * @param {PluginContext} ctx
  * @returns {void}
  */
@@ -33,6 +33,13 @@ export function apply(ctx) {
     locale: NS,
     inject: () => actions,
   }, LyricsPresence))
+  ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+    name: 'conversation.hero.options',
+    id: 'lyrics',
+    order: 6,
+    locale: NS,
+    inject: () => actions,
+  }, LyricsHeroButton))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'lyrics',

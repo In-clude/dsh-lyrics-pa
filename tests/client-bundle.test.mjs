@@ -86,6 +86,7 @@ test('apply registers the dock, the settings section and its icon, and the local
   plugin.apply(ctx)
   assert.deepEqual(slots.map(({ options }) => [options.name, options.id, options.order]), [
     ['conversation.composer.dock', 'lyrics', 6],
+    ['conversation.hero.options', 'lyrics', 6],
     ['settings.section', 'lyrics', 60],
     ['settings.section.icon', 'lyrics', 60],
   ])

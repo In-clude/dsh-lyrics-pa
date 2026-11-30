@@ -10,6 +10,7 @@ import * as React from 'react'
 import { DICT } from './dict.js'
 import { normalizeSettings } from './settings.js'
 import { VoiceEngine } from './engine.js'
+import { engineRegistry } from './registry.js'
 import { useStore } from './store.js'
 
 /** @typedef {import('./types.js').EngineActions} EngineActions */
@@ -20,7 +21,9 @@ import { useStore } from './store.js'
 /** @typedef {import('./types.js').TranslateFn} TranslateFn */
 
 /**
- * Props the composer-dock slot injects into the presence.
+ * Props a voice seat receives: the start-screen chip (`conversation.hero.options`)
+ * and the composer presence (`conversation.composer.dock`) get the same standard
+ * Session props plus the plugin's injected actions.
  * @typedef {object} PresenceProps
  * @property {string} sessionId
  * @property {Store} store
@@ -107,10 +110,20 @@ const STYLE = `
   .lyrics-button:hover { border-color: var(--dsw-alias-border-l2); }
   .lyrics-alert { color: var(--dsw-alias-state-error-primary); }
   .lyrics-hint { color: var(--dsw-alias-label-secondary); opacity: .8; }
+  .lyrics-hero { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+  .lyrics-hero-button { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 180ms ease, color 180ms ease; }
+  .lyrics-hero-button:hover { background: var(--dsw-alias-bg-layer-2); }
+  .lyrics-hero-button[data-active="true"] { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); }
+  .lyrics-hero-icon { display: inline-flex; flex: none; }
+  .lyrics-hero-button[data-active="true"] .lyrics-hero-icon { animation: lyrics-breathe 2.6s ease-in-out infinite; }
+  .lyrics-hero-button[data-phase="requesting"] .lyrics-hero-icon, .lyrics-hero-button[data-phase="arming"] .lyrics-hero-icon, .lyrics-hero-button[data-phase="transcribing"] .lyrics-hero-icon { animation: lyrics-pulse 1.4s ease-in-out infinite; }
+  .lyrics-hero-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .lyrics-hero-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); animation: lyrics-pulse 1.4s ease-in-out infinite; }
+  .lyrics-hero-error { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-state-error-primary); font-size: 12px; }
   @keyframes lyrics-breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.9); opacity: .65; } }
   @keyframes lyrics-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
   @media (prefers-reduced-motion: reduce) {
-    .lyrics-orb, .lyrics-orb[data-phase] { animation: none; }
+    .lyrics-orb, .lyrics-orb[data-phase], .lyrics-hero-button[data-phase] .lyrics-hero-icon, .lyrics-hero-dot { animation: none; }
   }
 `
 
@@ -125,24 +138,33 @@ function options(values, translate) {
 }
 
 /**
- * The composer-dock presence: one voice engine per Session plus its controls.
- * @param {PresenceProps} props
- * @returns {any}
+ * The chat projection plus the Session badges a seat mirrors onto the engine.
+ * @typedef {import('./types.js').ChatSnapshot & { running: boolean, pending: number }} VoiceView
  */
-export function LyricsPresence(props) {
-  const { sessionId, inputActions, useChat, useSession, t } = props
+
+/**
+ * Bind one seat to the Session's shared engine: the first seat creates it, any
+ * later seat adopts it, and the engine's chat/Session view stays current.
+ * @param {PresenceProps} props
+ * @param {VoiceView} view
+ * @returns {{ snap: Snapshot, engineRef: { current: VoiceEngine | null } }}
+ */
+function useVoice(props, view) {
+  const { sessionId } = props
   const [snap, setSnap] = React.useState(initialSnapshot)
+  /** @type {{ current: VoiceEngine | null }} */
   const engineRef = React.useRef(null)
-  const partial = useChat(snapshot => snapshot.legacy.partial)
-  const nodes = useChat(snapshot => snapshot.legacy.nodes)
-  const running = useSession(snapshot => snapshot.running)
-  const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
-  const translate = React.useCallback((key) => (typeof t === 'function' ? t(key) : (DICT.zh[key] ?? key)), [t])
-  const translateRef = React.useRef(translate)
-  translateRef.current = translate
+  const translate = React.useCallback(
+    (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
+    [props.t],
+  )
+  const latest = React.useRef({ props, view, translate })
+  latest.current = { props, view, translate }
 
   React.useEffect(() => {
-    const engine = new VoiceEngine({
+    /** @param {Snapshot} next */
+    const listener = (next) => { setSnap(next) }
+    const acquired = engineRegistry.acquire(sessionId, (broadcast) => new VoiceEngine({
       sessionId,
       store: props.store,
       actions: {
@@ -152,33 +174,37 @@ export function LyricsPresence(props) {
         refreshStatus: props.refreshStatus,
         runSelfTest: props.runSelfTest,
       },
-      translate: (key) => translateRef.current(key),
+      translate: (key) => latest.current.translate(key),
       submitText: (text) => {
-        inputActions.setDraft(text)
-        inputActions.submit()
+        const actions = latest.current.props.inputActions
+        actions.setDraft(text)
+        actions.submit()
       },
-      onState: (next) => { setSnap(next) },
-    })
-    engineRef.current = engine
-    engine.init({ partial, nodes })
-    void engine.cleanupStaleMode()
-    const unsubscribe = props.onConnectionReset?.(() => { void engineRef.current?.rearm() })
-    return () => {
-      unsubscribe?.()
-      engineRef.current = null
-      void engine.destroy()
+      onState: broadcast,
+    }), listener)
+    engineRef.current = acquired.engine
+    if (acquired.created) {
+      const current = latest.current.view
+      acquired.engine.init({ partial: current.partial, nodes: current.nodes })
+      void acquired.engine.cleanupStaleMode()
     }
-    // The presence owns one engine per Session; chat updates are synced below.
+    const offReset = props.onConnectionReset?.(() => { void acquired.engine.rearm() })
+    return () => {
+      offReset?.()
+      engineRef.current = null
+      engineRegistry.release(sessionId, listener)
+    }
+    // The Session owns the engine; the registry hands it between seats.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId])
 
   React.useEffect(() => {
-    engineRef.current?.onSession({ running, pending })
-  }, [running, pending])
+    engineRef.current?.onSession({ running: view.running, pending: view.pending })
+  }, [view.running, view.pending])
 
   React.useEffect(() => {
-    engineRef.current?.onChat({ partial, nodes })
-  }, [partial, nodes])
+    engineRef.current?.onChat({ partial: view.partial, nodes: view.nodes })
+  }, [view.partial, view.nodes])
 
   React.useEffect(() => {
     const onVisibility = () => {
@@ -197,6 +223,95 @@ export function LyricsPresence(props) {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [])
+
+  return { snap, engineRef }
+}
+
+/**
+ * Start, continue, or close the shared engine from whichever seat is showing.
+ * @param {{ current: VoiceEngine | null }} engineRef
+ * @param {Snapshot} snap
+ * @returns {void}
+ */
+function toggleVoice(engineRef, snap) {
+  const engine = engineRef.current
+  if (engine === null) return
+  if (!snap.enabled) { void engine.enable(); return }
+  if (snap.phase === 'idle') { void engine.resume(); return }
+  void engine.disable()
+}
+
+/** The desktop microphone glyph of the start-screen chip. */
+const MIC_ICON = h('svg', {
+  viewBox: '0 0 24 24',
+  width: 16,
+  height: 16,
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.8,
+  'aria-hidden': 'true',
+},
+h('rect', { x: 9, y: 3.5, width: 6, height: 10, rx: 3 }),
+h('path', { d: 'M5.5 11.5a6.5 6.5 0 0 0 13 0', strokeLinecap: 'round' }),
+h('path', { d: 'M12 18v3', strokeLinecap: 'round' }))
+
+/**
+ * The start-screen chip: the same voice loop as the docked presence, compact
+ * enough to share the New Session row with the workspace and preset chips.
+ * @param {PresenceProps} props
+ * @returns {any}
+ */
+export function LyricsHeroButton(props) {
+  const { useChat, useSession } = props
+  const partial = useChat(snapshot => snapshot.legacy.partial)
+  const nodes = useChat(snapshot => snapshot.legacy.nodes)
+  const running = useSession(snapshot => snapshot.running)
+  const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
+  const translate = React.useCallback(
+    (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
+    [props.t],
+  )
+  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending })
+  const active = snap.enabled
+  const phase = snap.phase
+  const label = active ? translate('phase.' + phase) : translate('open')
+  const title = !active ? translate('startLabel') : (phase === 'idle' ? translate('continue') : translate('close'))
+
+  return h('div', { className: 'lyrics-hero' },
+    h('button', {
+      type: 'button',
+      className: 'lyrics-hero-button',
+      'data-active': String(active),
+      'data-phase': phase,
+      'aria-pressed': active,
+      'aria-label': title,
+      title,
+      onClick: () => toggleVoice(engineRef, snap),
+    },
+    h('span', { className: 'lyrics-hero-icon' }, MIC_ICON),
+    h('span', { className: 'lyrics-hero-label' }, label),
+    ),
+    active ? h('span', { className: 'lyrics-hero-dot', 'aria-hidden': 'true' }) : null,
+    snap.error !== '' ? h('span', { className: 'lyrics-hero-error', role: 'alert', title: snap.error }, snap.error) : null,
+  )
+}
+
+/**
+ * The composer-dock presence: the Session's voice state plus its full controls.
+ * @param {PresenceProps} props
+ * @returns {any}
+ */
+export function LyricsPresence(props) {
+  const { useChat, useSession } = props
+  const partial = useChat(snapshot => snapshot.legacy.partial)
+  const nodes = useChat(snapshot => snapshot.legacy.nodes)
+  const running = useSession(snapshot => snapshot.running)
+  const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
+  const translate = React.useCallback(
+    (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
+    [props.t],
+  )
+  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending })
 
   const phase = snap.phase
   const active = snap.enabled
