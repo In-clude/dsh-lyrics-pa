@@ -621,8 +621,8 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * The chat projection plus the Session badges a seat mirrors onto the engine.
-       * @typedef {import('./types.js').ChatSnapshot & { running: boolean, pending: number }} VoiceView
+       * The chat projection plus the Session facts a seat mirrors onto the engine.
+       * @typedef {import('./types.js').ChatSnapshot & { running: boolean, pending: number, blank: boolean }} VoiceView
        */
 
       /**
@@ -630,9 +630,10 @@ window.__ModuleLoader__.load({
        * later seat adopts it, and the engine's chat/Session view stays current.
        * @param {PresenceProps} props
        * @param {VoiceView} view
+       * @param {{ startScreen?: boolean }} [options] whether this seat is the blank New Session screen.
        * @returns {{ snap: Snapshot, engineRef: { current: VoiceEngine | null } }}
        */
-      function useVoice(props, view) {
+      function useVoice(props, view, options) {
         const { sessionId } = props
         const [snap, setSnap] = React.useState(initialSnapshot)
         /** @type {{ current: VoiceEngine | null }} */
@@ -650,6 +651,9 @@ window.__ModuleLoader__.load({
           const acquired = engineRegistry.acquire(sessionId, (broadcast) => new VoiceEngine({
             sessionId,
             store: props.store,
+            // The start screen can only mean a Session without turns, and its first
+            // turn must be spoken rather than mistaken for late-loaded history.
+            blankSession: options?.startScreen === true || latest.current.view.blank === true,
             actions: {
               hasSpeech: props.hasSpeech,
               transcribeLocal: props.transcribeLocal,
@@ -750,11 +754,12 @@ window.__ModuleLoader__.load({
         const nodes = useChat(snapshot => snapshot.legacy.nodes)
         const running = useSession(snapshot => snapshot.running)
         const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
+        const blank = useSession(snapshot => snapshot.blank)
         const translate = React.useCallback(
           (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
           [props.t],
         )
-        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending })
+        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank }, { startScreen: true })
         const active = snap.enabled
         const phase = snap.phase
         const label = active ? translate('phase.' + phase) : translate('open')
@@ -790,11 +795,12 @@ window.__ModuleLoader__.load({
         const nodes = useChat(snapshot => snapshot.legacy.nodes)
         const running = useSession(snapshot => snapshot.running)
         const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
+        const blank = useSession(snapshot => snapshot.blank)
         const translate = React.useCallback(
           (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
           [props.t],
         )
-        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending })
+        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
 
         const phase = snap.phase
         const active = snap.enabled
@@ -1343,6 +1349,8 @@ window.__ModuleLoader__.load({
           this.fallback = false
           this.chat = /** @type {ChatSnapshot} */ ({ partial: undefined, nodes: [] })
           this.epochTurn = 0
+          this.submitted = false
+          this.startedBlank = options.blankSession === true
           this.spoken = /** @type {Map<string, { spoken: number }>} */ (new Map())
           this.truncated = /** @type {Set<string>} */ (new Set())
           this.suppressed = /** @type {Set<number>} */ (new Set())
@@ -1767,6 +1775,10 @@ window.__ModuleLoader__.load({
          * @returns {void}
          */
         submit(text) {
+          // The turn this creates is the engine's own: the baseline adoption in
+          // onChat must not mistake the user echo for pre-existing history and raise
+          // the epoch above the reply it is waiting for.
+          this.submitted = true
           const payload = this.fallback ? `${text}\n\n${VOICE_FALLBACK}` : text
           let failed = false
           try {
@@ -1927,7 +1939,15 @@ window.__ModuleLoader__.load({
         onChat(chat) {
           this.applyChat(chat)
           if (!this.enabled || this.suspended) return
-          if (this.epochTurn === 0 && this.maxTurn() > 0) this.epochTurn = this.maxTurn()
+          // Adopt chat that arrives after the engine started as a baseline instead
+          // of reading old history aloud — but only while it is genuinely history.
+          // A Session that started blank has no history to adopt: every turn it
+          // sees is new, and baselining the first one would swallow its own reply.
+          // A turn this engine submitted is likewise new, even when the empty
+          // projection at start-up made it look like late-loaded history.
+          if (!this.submitted && !this.startedBlank && this.epochTurn === 0 && this.maxTurn() > 0) {
+            this.epochTurn = this.maxTurn()
+          }
           const partial = this.chat.partial
           const nodes = Array.isArray(this.chat.nodes) ? this.chat.nodes.slice(-60) : []
           if (this.settings.speakMode !== 'final') {

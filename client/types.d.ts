@@ -172,6 +172,12 @@ export interface EngineOptions {
   submitText(text: string): void
   onState(snapshot: Snapshot): void
   translate?: TranslateFn
+  /**
+   * Whether the Session had no turns when this engine started (the start
+   * screen). A blank Session never has late-loaded history to adopt, so its
+   * first turn must be spoken like any later one.
+   */
+  blankSession?: boolean
 }
 
 /** The `t(key)` callback the UI and the engine share. */

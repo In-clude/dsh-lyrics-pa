@@ -64,6 +64,8 @@ export class VoiceEngine {
     this.fallback = false
     this.chat = /** @type {ChatSnapshot} */ ({ partial: undefined, nodes: [] })
     this.epochTurn = 0
+    this.submitted = false
+    this.startedBlank = options.blankSession === true
     this.spoken = /** @type {Map<string, { spoken: number }>} */ (new Map())
     this.truncated = /** @type {Set<string>} */ (new Set())
     this.suppressed = /** @type {Set<number>} */ (new Set())
@@ -488,6 +490,10 @@ export class VoiceEngine {
    * @returns {void}
    */
   submit(text) {
+    // The turn this creates is the engine's own: the baseline adoption in
+    // onChat must not mistake the user echo for pre-existing history and raise
+    // the epoch above the reply it is waiting for.
+    this.submitted = true
     const payload = this.fallback ? `${text}\n\n${VOICE_FALLBACK}` : text
     let failed = false
     try {
@@ -648,7 +654,15 @@ export class VoiceEngine {
   onChat(chat) {
     this.applyChat(chat)
     if (!this.enabled || this.suspended) return
-    if (this.epochTurn === 0 && this.maxTurn() > 0) this.epochTurn = this.maxTurn()
+    // Adopt chat that arrives after the engine started as a baseline instead
+    // of reading old history aloud — but only while it is genuinely history.
+    // A Session that started blank has no history to adopt: every turn it
+    // sees is new, and baselining the first one would swallow its own reply.
+    // A turn this engine submitted is likewise new, even when the empty
+    // projection at start-up made it look like late-loaded history.
+    if (!this.submitted && !this.startedBlank && this.epochTurn === 0 && this.maxTurn() > 0) {
+      this.epochTurn = this.maxTurn()
+    }
     const partial = this.chat.partial
     const nodes = Array.isArray(this.chat.nodes) ? this.chat.nodes.slice(-60) : []
     if (this.settings.speakMode !== 'final') {
