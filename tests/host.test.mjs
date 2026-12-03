@@ -22,7 +22,10 @@ function fakeCtx(services = {}) {
     systemPrompt: {
       section(definition) {
         registered.sections.push(definition)
-        return () => {}
+        return () => {
+          const index = registered.sections.indexOf(definition)
+          if (index >= 0) registered.sections.splice(index, 1)
+        }
       },
     },
     effect(run) {
@@ -109,15 +112,11 @@ test('default voice guidance is background-first and brevity-first', () => {
   assert.match(DEFAULT_SECTION, /Never read formatting aloud/)
 })
 
-test('apply registers the section, command, and four routes', () => {
+test('apply registers the command and four routes without a prompt section', () => {
   const ctx = fakeCtx()
   apply(ctx, undefined)
-  const [section] = ctx.registered.sections
-  assert.equal(section.name, 'voice:policy')
-  assert.equal(section.order, 520)
-  assert.equal(section.interpolate, false)
-  assert.equal(section.text({ agent: { session: { id: 's1' } } }), '')
-  assert.equal(section.text({}), '')
+  // Voice mode is off at load, so nothing is added to the system prompt yet.
+  assert.deepEqual(ctx.registered.sections, [])
 
   const [command] = ctx.registered.commands
   assert.equal(command.name, 'voice')
@@ -134,22 +133,53 @@ test('apply registers the section, command, and four routes', () => {
   )
 })
 
-test('the voice command toggles the session section idempotently', () => {
+test('the voice command adds the section on and withdraws it on off', () => {
   const ctx = fakeCtx()
   apply(ctx, { section: 'CUSTOM GUIDANCE' })
-  const [section] = ctx.registered.sections
   const [command] = ctx.registered.commands
   const agent = { session: { id: 's1' } }
 
   assert.equal(command.handler({ agent, rawInput: 'status' }).text, '语音模式：关')
+  assert.deepEqual(ctx.registered.sections, [])
+
   assert.equal(command.handler({ agent, rawInput: '' }).kind, 'success')
+  assert.equal(ctx.registered.sections.length, 1)
+  const [section] = ctx.registered.sections
+  assert.equal(section.name, 'voice:policy')
+  assert.equal(section.order, 520)
+  assert.equal(section.interpolate, false)
   assert.equal(section.text({ agent }), 'CUSTOM GUIDANCE')
+  assert.equal(section.text({}), '')
+  assert.equal(section.text({ agent: { session: { id: 'other' } } }), '')
+
   assert.match(command.handler({ agent, rawInput: 'on' }).text, /已经是开启状态/)
+  assert.equal(ctx.registered.sections.length, 1)
+
   assert.equal(command.handler({ agent, rawInput: 'off' }).kind, 'success')
-  assert.equal(section.text({ agent }), '')
+  assert.deepEqual(ctx.registered.sections, [])
   assert.match(command.handler({ agent, rawInput: 'off' }).text, /已经是关闭状态/)
   assert.equal(command.handler({ agent, rawInput: 'wat' }).kind, 'error')
-  assert.equal(section.text({ agent: { session: { id: 'other' } } }), '')
+})
+
+test('the section stays registered while any Session still has voice mode on', () => {
+  const ctx = fakeCtx()
+  apply(ctx, { section: 'CUSTOM GUIDANCE' })
+  const [command] = ctx.registered.commands
+  const one = { session: { id: 's1' } }
+  const two = { session: { id: 's2' } }
+
+  command.handler({ agent: one, rawInput: 'on' })
+  command.handler({ agent: two, rawInput: 'on' })
+  assert.equal(ctx.registered.sections.length, 1)
+
+  command.handler({ agent: one, rawInput: 'off' })
+  assert.equal(ctx.registered.sections.length, 1)
+  const [section] = ctx.registered.sections
+  assert.equal(section.text({ agent: one }), '')
+  assert.equal(section.text({ agent: two }), 'CUSTOM GUIDANCE')
+
+  command.handler({ agent: two, rawInput: 'off' })
+  assert.deepEqual(ctx.registered.sections, [])
 })
 
 test('resolveDeepSeekAuth prefers the credential store, then env, then the account token', async () => {

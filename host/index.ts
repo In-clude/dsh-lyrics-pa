@@ -3,7 +3,9 @@
  *
  * Owns three things:
  * 1. a per-Session voice-mode prompt section plus its `/voice on|off|status`
- *    command (the only supported client -> host session-state channel);
+ *    command (the only supported client -> host session-state channel); the
+ *    section is registered only while some Session has voice mode on, so a
+ *    closed voice mode leaves no prompt behind;
  * 2. browser-facing DeepSeek ASR/TTS routes on the authenticated
  *    `ctx.connection.fetch` carrier, so the page never sees the API key;
  * 3. credential/route discovery used to decide whether those engines are
@@ -42,6 +44,11 @@ interface HostState {
   active: Set<string>
   /** Set once an account grant token was rejected by the audio endpoints. */
   accountRejected: boolean
+  /**
+   * Withdraws the live `voice:policy` section. Defined only while at least one
+   * Session has voice mode on, so a closed voice mode leaves no section behind.
+   */
+  removeSection?: () => void
 }
 
 /** Synthesized WAV bytes plus the upstream content type. */
@@ -117,7 +124,7 @@ interface HostContext {
   effect(factory: () => unknown, label?: string): unknown
   inject(names: string[], callback: (scope: InjectionScope) => void): void
   get(service: string): any
-  systemPrompt: { section(options: SectionOptions): unknown }
+  systemPrompt: { section(options: SectionOptions): () => void }
 }
 
 export const name = 'dsh-lyrics'
@@ -624,17 +631,41 @@ export function apply(ctx: HostContext, config: unknown): void {
   const settings = resolveLyricsConfig(config)
   const state = createHostState()
 
-  ctx.effect(() => ctx.systemPrompt.section({
-    name: 'voice:policy',
-    order: 520,
-    interpolate: false,
-    text: (context) => {
-      const agent = context?.agent
-      if (agent === undefined || agent === null) return ''
-      const sessionId = sessionIdOf(agent)
-      return sessionId !== undefined && state.active.has(sessionId) ? settings.section : ''
-    },
-  }), 'dsh-lyrics: voice policy section')
+  /**
+   * Register the voice-mode section. Voice mode is off until a Session turns it
+   * on, and a closed voice mode must not keep the section in the system prompt,
+   * so registration is owned by the toggle instead of the plugin load.
+   */
+  const openSection = () => {
+    if (state.removeSection !== undefined) return
+    const dispose = ctx.systemPrompt.section({
+      name: 'voice:policy',
+      order: 520,
+      interpolate: false,
+      text: (context) => {
+        const agent = context?.agent
+        if (agent === undefined || agent === null) return ''
+        const sessionId = sessionIdOf(agent)
+        return sessionId !== undefined && state.active.has(sessionId) ? settings.section : ''
+      },
+    })
+    state.removeSection = () => {
+      state.removeSection = undefined
+      dispose()
+    }
+  }
+
+  /** Withdraw the section once no Session has voice mode on. */
+  const closeSection = () => {
+    const remove = state.removeSection
+    if (remove !== undefined) remove()
+  }
+
+  /** Keep the section registered exactly while some Session has voice mode on. */
+  const syncSection = () => {
+    if (state.active.size === 0) closeSection()
+    else openSection()
+  }
 
   ctx.inject(['commands'], (scope) => {
     const commands = scope.commands as CommandService
@@ -653,12 +684,14 @@ export function apply(ctx: HostContext, config: unknown): void {
         if (arg === '' || arg === 'on' || arg === 'true') {
           if (active()) return { kind: 'success', text: '语音模式已经是开启状态。' }
           state.active.add(sessionId)
+          syncSection()
           return { kind: 'success', text: '语音模式已开启：回答保持简短口语，长任务交给后台。' }
         }
         if (arg === 'off' || arg === 'false') {
           if (!active()) return { kind: 'success', text: '语音模式已经是关闭状态。' }
           state.active.delete(sessionId)
-          return { kind: 'success', text: '语音模式已关闭。' }
+          syncSection()
+          return { kind: 'success', text: '语音模式已关闭，语音提示词已从系统提示词中撤下。' }
         }
         return { kind: 'error', text: '用法：/voice [on|off|status]' }
       },
@@ -693,5 +726,8 @@ export function apply(ctx: HostContext, config: unknown): void {
     }), 'dsh-lyrics: selftest route')
   })
 
-  ctx.effect(() => () => { state.active.clear() }, 'dsh-lyrics: clear voice mode')
+  ctx.effect(() => () => {
+    closeSection()
+    state.active.clear()
+  }, 'dsh-lyrics: clear voice mode')
 }
