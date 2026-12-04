@@ -23,6 +23,20 @@ export function clamp(value, min, max) {
 }
 
 /**
+ * The part of a reply a voice reads: everything before the first blank line.
+ * Voice-mode replies follow the convention that the first paragraph is spoken
+ * and everything after the blank line (details, tables, code) is display-only.
+ * @param {unknown} input
+ * @returns {string}
+ */
+export function speechPart(input) {
+  if (typeof input !== 'string') return ''
+  const text = input.replace(/^\s+/, '')
+  const blank = /\n[ \t]*\r?\n/.exec(text)
+  return (blank === null ? text : text.slice(0, blank.index)).trim()
+}
+
+/**
  * Strip formatting a voice should not read: code fences, markdown, URLs, emoji.
  * @param {unknown} input
  * @returns {string}

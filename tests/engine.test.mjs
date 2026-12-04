@@ -156,8 +156,26 @@ test('a hidden page keeps the speech queue playing instead of pausing it', async
   assert.equal(engine.snapshot().phase, 'paused')
 })
 
-test('a reply that arrives while the page is hidden is still spoken', async () => {
+test('details after the first blank line are shown but never spoken', () => {
   const { engine, spoken } = harness()
+  engine.submit('查一下价格')
+  engine.onChat({
+    partial: undefined,
+    nodes: [user(1), assistant(1, '已经查好了，价格是 12 元。\n\n| 项目 | 值 |\n| - | - |\n| 价格 | 12 元 |')],
+  })
+  assert.deepEqual(spoken, ['已经查好了，价格是 12 元。'])
+})
+
+test('a streaming reply speaks only before the blank line and never repeats it', () => {
+  const { engine, spoken } = harness()
+  engine.submit('查一下价格')
+  engine.onChat({ partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '已经查好了。' }] }, nodes: [user(1)] })
+  assert.deepEqual(spoken, ['已经查好了。'])
+  engine.onChat({ partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '已经查好了。\n\n细节一。' }] }, nodes: [user(1)] })
+  assert.deepEqual(spoken, ['已经查好了。'])
+})
+
+test('a reply that arrives while the page is hidden is still spoken', async () => {  const { engine, spoken } = harness()
   engine.stopMicrophone = async () => {}
   await engine.suspend()
   engine.onChat({ partial: undefined, nodes: [user(1), assistant(1, '我读给你听。')] })

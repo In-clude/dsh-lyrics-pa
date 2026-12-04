@@ -9,7 +9,7 @@
 
 import { DICT } from './dict.js'
 import { chooseEngines } from './settings.js'
-import { nowMs, clamp, stripForSpeech, takeSpeech, isAcknowledgement } from './format.js'
+import { nowMs, clamp, stripForSpeech, speechPart, takeSpeech, isAcknowledgement } from './format.js'
 import { VadState, Microphone, encodeWav, concatSamples, base64Of, rmsOf, median, resampleTo16k } from './audio.js'
 import { Speaker } from './speaker.js'
 
@@ -31,7 +31,7 @@ import { Speaker } from './speaker.js'
 const MODE_KEY = 'dsh.lyrics.mode.'
 const MAX_SPOKEN_CHARS = 1500
 const HINT_MS = 4000
-const VOICE_FALLBACK = '（语音模式：请用简短口语回答，不超过 100 个中文字符。）'
+const VOICE_FALLBACK = '（语音模式：第一段用简短口语回答，不超过 100 个中文字符；空行之后的细节只显示、不朗读。）'
 
 /**
  * One Session's voice loop: capture, recognition, the speech gate, barge-in.
@@ -763,7 +763,9 @@ export class VoiceEngine {
   speakDelta(key, rawText, final) {
     const turn = Number(key.split(':')[0])
     if (Number.isFinite(turn) && this.suppressed.has(turn)) return
-    const cleaned = stripForSpeech(rawText)
+    // Only the first paragraph is spoken; everything after the first blank
+    // line is detail the chat shows and the voice skips.
+    const cleaned = stripForSpeech(speechPart(rawText))
     if (cleaned === '') return
     if (this.turnStartedAt > 0 && this.latency.firstText === 0) {
       this.setLatency({ firstText: Math.round(nowMs() - this.turnStartedAt) })

@@ -114,13 +114,14 @@ test('resolveLyricsConfig keeps defaults and normalizes overrides', () => {
   assert.equal(resolveLyricsConfig({ baseUrl: 'not a url' }).baseUrl, 'https://api.deepseek.com')
 })
 
-test('default voice guidance caps every reply at 100 Chinese characters', () => {
+test('default voice guidance speaks paragraph one and keeps details display-only', () => {
   assert.match(DEFAULT_SECTION, /100 Chinese characters/)
   assert.match(DEFAULT_SECTION, /roughly 60 words/)
+  assert.match(DEFAULT_SECTION, /display-only/)
+  assert.match(DEFAULT_SECTION, /never read aloud/)
   assert.match(DEFAULT_SECTION, /subagent_fork/)
   assert.match(DEFAULT_SECTION, /background/i)
   assert.match(DEFAULT_SECTION, /end your turn/)
-  assert.match(DEFAULT_SECTION, /Never read formatting aloud/)
 })
 
 test('apply registers the command and five routes without a prompt section', () => {

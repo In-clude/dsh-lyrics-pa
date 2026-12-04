@@ -181,7 +181,7 @@ window.__ModuleLoader__.load({
           'settings.firstText': '首字',
           'settings.firstAudio': '首声',
           'settings.billing': '在线语音会把音频/文本发给 DeepSeek 并按量计费（价格以官方文档为准）。本地引擎不出本机。',
-          'settings.note': '语音模式会让模型用简短口语回答（不超过 100 个中文字符），并把长任务交给后台执行。',
+          'settings.note': '语音模式只朗读回复的第一段（不超过 100 个中文字符）；空行之后的细节只显示在对话里，不会被朗读。长任务交给后台执行。',
           'settings.selftestCost': '自检会真实调用一次 TTS 与 ASR，产生极少量费用。',
           'settings.lang.auto': '自动',
           'settings.lang.zh': '中文',
@@ -280,7 +280,7 @@ window.__ModuleLoader__.load({
           'settings.firstText': 'first text',
           'settings.firstAudio': 'first audio',
           'settings.billing': 'Online speech sends audio/text to DeepSeek and is billed by usage (see the official pricing). Local engines stay on this machine.',
-          'settings.note': 'Voice mode asks the model for short spoken answers (at most 100 Chinese characters) and hands long tasks to the background.',
+          'settings.note': 'Voice mode reads only the first paragraph (at most 100 Chinese characters); anything after the first blank line stays in the chat and is never read aloud. Long tasks go to the background.',
           'settings.selftestCost': 'The self-test performs one real TTS and ASR call and costs a tiny amount.',
           'settings.lang.auto': 'Auto',
           'settings.lang.zh': 'Chinese',
@@ -1222,6 +1222,20 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * The part of a reply a voice reads: everything before the first blank line.
+       * Voice-mode replies follow the convention that the first paragraph is spoken
+       * and everything after the blank line (details, tables, code) is display-only.
+       * @param {unknown} input
+       * @returns {string}
+       */
+      function speechPart(input) {
+        if (typeof input !== 'string') return ''
+        const text = input.replace(/^\s+/, '')
+        const blank = /\n[ \t]*\r?\n/.exec(text)
+        return (blank === null ? text : text.slice(0, blank.index)).trim()
+      }
+
+      /**
        * Strip formatting a voice should not read: code fences, markdown, URLs, emoji.
        * @param {unknown} input
        * @returns {string}
@@ -1337,7 +1351,7 @@ window.__ModuleLoader__.load({
         return message === 'undefined' ? 'unknown' : /** @type {string} */ (message)
       }
 
-      Object.assign(exports, { clamp, stripForSpeech, takeSpeech, isAcknowledgement, nowMs, errorText })
+      Object.assign(exports, { clamp, speechPart, stripForSpeech, takeSpeech, isAcknowledgement, nowMs, errorText })
     })
     modules.set('settings', (exports) => {
       // @ts-check
@@ -1473,7 +1487,7 @@ window.__ModuleLoader__.load({
 
       const { DICT } = __require('dict')
       const { chooseEngines } = __require('settings')
-      const { nowMs, clamp, stripForSpeech, takeSpeech, isAcknowledgement } = __require('format')
+      const { nowMs, clamp, stripForSpeech, speechPart, takeSpeech, isAcknowledgement } = __require('format')
       const { VadState, Microphone, encodeWav, concatSamples, base64Of, rmsOf, median, resampleTo16k } = __require('audio')
       const { Speaker } = __require('speaker')
 
@@ -1495,7 +1509,7 @@ window.__ModuleLoader__.load({
       const MODE_KEY = 'dsh.lyrics.mode.'
       const MAX_SPOKEN_CHARS = 1500
       const HINT_MS = 4000
-      const VOICE_FALLBACK = '（语音模式：请用简短口语回答，不超过 100 个中文字符。）'
+      const VOICE_FALLBACK = '（语音模式：第一段用简短口语回答，不超过 100 个中文字符；空行之后的细节只显示、不朗读。）'
 
       /**
        * One Session's voice loop: capture, recognition, the speech gate, barge-in.
@@ -2227,7 +2241,9 @@ window.__ModuleLoader__.load({
         speakDelta(key, rawText, final) {
           const turn = Number(key.split(':')[0])
           if (Number.isFinite(turn) && this.suppressed.has(turn)) return
-          const cleaned = stripForSpeech(rawText)
+          // Only the first paragraph is spoken; everything after the first blank
+          // line is detail the chat shows and the voice skips.
+          const cleaned = stripForSpeech(speechPart(rawText))
           if (cleaned === '') return
           if (this.turnStartedAt > 0 && this.latency.firstText === 0) {
             this.setLatency({ firstText: Math.round(nowMs() - this.turnStartedAt) })

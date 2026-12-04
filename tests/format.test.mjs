@@ -1,6 +1,28 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { clamp, errorText, isAcknowledgement, stripForSpeech, takeSpeech } from '../client/format.js'
+import { clamp, errorText, isAcknowledgement, speechPart, stripForSpeech, takeSpeech } from '../client/format.js'
+
+test('speechPart keeps the first paragraph and drops display-only details', () => {
+  assert.equal(speechPart('已经查好了。'), '已经查好了。')
+  assert.equal(speechPart('已经查好了。\n\n| 项目 | 值 |\n| - | - |'), '已经查好了。')
+  assert.equal(speechPart('  已经查好了。  '), '已经查好了。')
+  assert.equal(speechPart('第一段\r\n\r\n细节'), '第一段')
+  // A single newline is still the same paragraph.
+  assert.equal(speechPart('第一句。\n第二句。'), '第一句。\n第二句。')
+  assert.equal(speechPart(''), '')
+  assert.equal(speechPart(undefined), '')
+})
+
+test('speechPart never grows backwards while a reply streams in', () => {
+  const full = '好的，我去查一下。\n\n细节：价格 12 元。'
+  let previous = ''
+  for (let index = 1; index <= full.length; index += 1) {
+    const part = speechPart(full.slice(0, index))
+    assert.ok(part.startsWith(previous), `speechPart shrank at ${index}: ${JSON.stringify(part)}`)
+    previous = part
+  }
+  assert.equal(previous, '好的，我去查一下。')
+})
 
 test('stripForSpeech removes formatting and keeps readable text', () => {
   const input = [
