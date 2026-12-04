@@ -6,8 +6,9 @@ import { normalizeSettings } from '../client/settings.js'
 /**
  * Build an engine on a Session whose chat projection may still be empty.
  * `blank` says whether the Session had no turns when the engine started.
+ * `report` stands in for the conversation channel the engine posts failures to.
  */
-function harness({ blank = true, running = false } = {}) {
+function harness({ blank = true, running = false, report = async () => true } = {}) {
   const settings = normalizeSettings(undefined)
   const store = {
     getSnapshot: () => ({ settings, status: null, latency: { asr: 0, firstText: 0, firstSpeech: 0 }, selftest: null }),
@@ -20,6 +21,7 @@ function harness({ blank = true, running = false } = {}) {
       hasSpeech: () => false,
       transcribeLocal: async () => null,
       setVoiceMode: async () => ({ ok: true }),
+      report,
       refreshStatus: async () => null,
       runSelfTest: async () => {},
     },
@@ -36,6 +38,11 @@ function harness({ blank = true, running = false } = {}) {
   engine.enabled = true
   engine.onSession({ running, pending: 0 })
   return { engine, spoken }
+}
+
+/** Wait for the engine's asynchronous conversation post to settle. */
+function tick() {
+  return new Promise(resolve => setTimeout(resolve, 0))
 }
 
 /** One user echo. */
@@ -92,4 +99,34 @@ test('a running turn does not stop loaded history from being adopted', () => {
   engine.onChat({ partial: undefined, nodes: [user(1), assistant(1, '旧回答。'), user(2), assistant(2, '另一条旧回答。')] })
   assert.deepEqual(spoken, [])
   assert.equal(engine.epochTurn, 2)
+})
+
+test('a failure is posted into the conversation, not under the icon', async () => {
+  const reported = []
+  const { engine } = harness({ report: async (_sessionId, text) => { reported.push(text); return true } })
+  engine.fail('麦克风权限被拒绝，请在浏览器设置里允许。')
+  await tick()
+  assert.deepEqual(reported, ['麦克风权限被拒绝，请在浏览器设置里允许。'])
+  assert.equal(engine.snapshot().error, '')
+  assert.equal(engine.snapshot().notice, '')
+  assert.equal(engine.snapshot().phase, 'error')
+})
+
+test('an unreachable command channel keeps the failure in the presence', async () => {
+  const { engine } = harness({ report: async () => false })
+  engine.fail('麦克风权限被拒绝，请在浏览器设置里允许。')
+  await tick()
+  assert.equal(engine.snapshot().error, '麦克风权限被拒绝，请在浏览器设置里允许。')
+  assert.equal(engine.snapshot().notice, '')
+})
+
+test('a failed online reading is posted once and falls back to the system voice', async () => {
+  const reported = []
+  const { engine } = harness({ report: async (_sessionId, text) => { reported.push(text); return true } })
+  engine.engines = { asr: 'deepseek', tts: 'deepseek' }
+  engine.onSpeakerError(new Error('TTS_PLAYBACK'))
+  await tick()
+  assert.deepEqual(reported, ['error.tts'])
+  assert.equal(engine.snapshot().engines.tts, 'system')
+  assert.equal(engine.snapshot().notice, '')
 })

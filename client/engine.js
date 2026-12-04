@@ -204,7 +204,7 @@ export class VoiceEngine {
     this.abort = new AbortController()
     this.setPhase('requesting')
     this.status = await this.actions.refreshStatus(this.sessionId)
-    if (this.status === null) this.notice = this.t('error.status')
+    if (this.status === null) void this.surface(this.t('error.status'))
     this.engines = chooseEngines(this.settings, this.status, this.actions.hasSpeech())
     this.speaker.setEngine(this.engines.tts)
     if (this.engines.asr === 'none') {
@@ -222,7 +222,7 @@ export class VoiceEngine {
     const mode = await this.actions.setVoiceMode(this.sessionId, true)
     if (!mode.ok) {
       this.fallback = true
-      this.notice = this.t('notice.modeFallback') + (mode.reason ? '（' + mode.reason + '）' : '')
+      void this.surface(this.t('notice.modeFallback') + (mode.reason ? '（' + mode.reason + '）' : ''))
     }
     this.modeArmed = mode.ok
     try { window.localStorage.setItem(MODE_KEY + this.sessionId, '1') } catch (_unavailable) { /* noop */ }
@@ -247,19 +247,49 @@ export class VoiceEngine {
   }
 
   /**
-   * Stop everything and surface one error message.
+   * Stop everything and surface one error message in the conversation.
    * @param {string} message
    * @returns {void}
    */
   fail(message) {
     this.enabled = false
-    this.error = message
+    this.error = ''
     this.notice = ''
-    this.setPhase('error', { error: message })
+    this.setPhase('error')
+    void this.surface(message)
     void this.stopMicrophone()
     if (this.modeArmed) void this.actions.setVoiceMode(this.sessionId, false)
     this.modeArmed = false
     this.clearModeMarker()
+  }
+
+  /**
+   * Post one failure or degradation message into the conversation as a `voice`
+   * command row. Command lifecycles are log-only, so no model turn reads the
+   * copy; only a missing command channel leaves it in the presence as the last
+   * resort.
+   * @param {string} text
+   * @returns {Promise<void>}
+   */
+  async surface(text) {
+    const message = String(text ?? '').trim()
+    if (message === '') return
+    let shown = false
+    try {
+      shown = await this.actions.report(this.sessionId, message)
+    } catch (_unavailable) {
+      shown = false
+    }
+    if (this.destroyed) return
+    if (shown) {
+      this.error = ''
+      this.notice = ''
+      this.emit()
+      return
+    }
+    this.error = message
+    this.notice = ''
+    this.emit()
   }
 
   /**
@@ -277,7 +307,7 @@ export class VoiceEngine {
       onFrame: (samples, rate) => { this.onFrame(samples, rate) },
       onLost: () => {
         if (!this.enabled) return
-        this.notice = this.t('error.device')
+        void this.surface(this.t('error.device'))
         void this.disable()
       },
     })
@@ -455,9 +485,10 @@ export class VoiceEngine {
       text = await this.transcribe(wav)
     } catch (error) {
       if (generation !== this.generation) return
-      this.notice = this.t('error.asr') + '：' + this.describe(error)
+      const message = this.t('error.asr') + '：' + this.describe(error)
       this.error = ''
       this.setPhase('listening')
+      void this.surface(message)
       if (this.speaker.paused) this.speaker.resume()
       return
     }
@@ -500,7 +531,7 @@ export class VoiceEngine {
       this.submitText(payload)
     } catch (error) {
       failed = true
-      this.notice = this.t('error.asr') + '：' + this.describe(error)
+      void this.surface(this.t('error.asr') + '：' + this.describe(error))
     }
     this.turnStartedAt = nowMs()
     this.setLatency({ firstText: 0, firstSpeech: 0 })
@@ -599,15 +630,13 @@ export class VoiceEngine {
   onSpeakerError(error) {
     const message = this.describe(error)
     if (message === 'TTS_BLOCKED') {
-      this.notice = this.t('notice.ttsBlocked')
-      this.emit()
+      void this.surface(this.t('notice.ttsBlocked'))
       return
     }
     if (this.settings.ttsEngine !== 'system' && this.engines.tts === 'deepseek') {
       this.engines = /** @type {EngineChoice} */ ({ ...this.engines, tts: 'system' })
       this.speaker.setEngine('system')
-      this.notice = this.t('error.tts')
-      this.emit()
+      void this.surface(this.t('error.tts'))
     }
   }
 

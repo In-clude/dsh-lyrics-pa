@@ -161,6 +161,21 @@ test('the voice command adds the section on and withdraws it on off', () => {
   assert.equal(command.handler({ agent, rawInput: 'wat' }).kind, 'error')
 })
 
+test('the voice command settles a notice text as its result without touching voice mode', () => {
+  const ctx = fakeCtx()
+  apply(ctx, undefined)
+  const [command] = ctx.registered.commands
+  const agent = { session: { id: 's1' } }
+
+  assert.deepEqual(
+    command.handler({ agent, rawInput: ' notice 朗读失败，已改用系统语音。' }),
+    { kind: 'success', text: '朗读失败，已改用系统语音。' },
+  )
+  assert.deepEqual(ctx.registered.sections, [])
+  assert.match(command.handler({ agent, rawInput: '' }).text, /语音模式已开启/)
+  assert.equal(command.handler({ agent, rawInput: 'notice   ' }).kind, 'error')
+})
+
 test('the section stays registered while any Session still has voice mode on', () => {
   const ctx = fakeCtx()
   apply(ctx, { section: 'CUSTOM GUIDANCE' })

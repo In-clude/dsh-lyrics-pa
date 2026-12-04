@@ -153,6 +153,11 @@ export interface EngineActions {
   hasSpeech(): boolean
   transcribeLocal(audioBase64: string, language: string, signal?: AbortSignal): Promise<{ text?: string } | null | undefined>
   setVoiceMode(sessionId: string, enabled: boolean): Promise<VoiceModeResult>
+  /**
+   * Route one failure or degradation message into the conversation as a
+   * log-only `voice` command row; resolves to whether the row was accepted.
+   */
+  report(sessionId: string, text: string): Promise<boolean>
   refreshStatus(sessionId: string): Promise<EngineStatus | null>
   runSelfTest(): Promise<void>
 }

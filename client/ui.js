@@ -34,6 +34,7 @@ import { useStore } from './store.js'
  * @property {() => boolean} hasSpeech
  * @property {EngineActions['transcribeLocal']} transcribeLocal
  * @property {EngineActions['setVoiceMode']} setVoiceMode
+ * @property {EngineActions['report']} report
  * @property {EngineActions['refreshStatus']} refreshStatus
  * @property {EngineActions['runSelfTest']} runSelfTest
  * @property {(listener: () => void) => (() => void)} [onConnectionReset]
@@ -175,6 +176,7 @@ function useVoice(props, view, options) {
         hasSpeech: props.hasSpeech,
         transcribeLocal: props.transcribeLocal,
         setVoiceMode: props.setVoiceMode,
+        report: props.report,
         refreshStatus: props.refreshStatus,
         runSelfTest: props.runSelfTest,
       },

@@ -103,6 +103,19 @@ export function createActions(ctx, store) {
         return { ok: false, reason: errorText(error) }
       }
     },
+    report: async (sessionId, text) => {
+      // One `voice` command row in the conversation; the host command settles
+      // the text as its result, and command lifecycles never reach the model.
+      if (commands === undefined || typeof sessionId !== 'string' || sessionId === '') return false
+      const message = String(text ?? '').replace(/\s+/gu, ' ').trim()
+      if (message === '') return false
+      try {
+        const result = await commands.execute(sessionId, '/voice notice ' + message, [])
+        return result.ok && result.value !== undefined
+      } catch (_unavailable) {
+        return false
+      }
+    },
     refreshStatus,
     runSelfTest,
     updateSettings: (patch) => store.patchSettings(patch),

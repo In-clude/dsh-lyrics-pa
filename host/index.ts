@@ -678,7 +678,17 @@ export function apply(ctx: HostContext, config: unknown): void {
       handler: ({ agent, rawInput }) => {
         const sessionId = sessionIdOf(agent)
         if (sessionId === undefined) return { kind: 'error', text: '没有可用的会话' }
-        const arg = String(rawInput ?? '').trim().toLowerCase()
+        const input = String(rawInput ?? '')
+        // The presence routes its failure copy through this command so it lands
+        // in the conversation as one `voice` row instead of under the icon.
+        // Command lifecycles are log-only, so no model turn ever reads it.
+        const notice = /^\s*notice\s+([\s\S]+)$/u.exec(input)
+        if (notice !== null) {
+          const text = notice[1].trim()
+          if (text === '') return { kind: 'error', text: '用法：/voice [on|off|status]' }
+          return { kind: 'success', text }
+        }
+        const arg = input.trim().toLowerCase()
         const active = () => state.active.has(sessionId)
         if (arg === 'status') return { kind: 'success', text: active() ? '语音模式：开' : '语音模式：关' }
         if (arg === '' || arg === 'on' || arg === 'true') {
