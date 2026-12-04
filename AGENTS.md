@@ -22,7 +22,8 @@ DSH 安装版本：`0.2.2-rc.5`（`connection.fetch`、`settings.section`、`rem
 | `package.json`、`cordis.patch.yml` | 打包与 Loader 行 |
 | `locale/{zh,en}.json`、`icon.svg` | 插件管理器展示 |
 | `tests/` | `node:test` 单元测试（宿主 + 各客户端纯逻辑模块 + 产物冒烟） |
-| `README.md` | 用户文档，插件详情页回退读取 |
+| `README.md`、`README.en.md` | 用户文档（中文 / 英文），插件详情页回退读取 `README.md`；改一侧要同步另一侧 |
+| `.github/workflows/ci.yml` | GitHub Actions：push `main` / PR 时构建两侧、校验产物无漂移并跑 `node --test` |
 
 ## 硬约束
 
