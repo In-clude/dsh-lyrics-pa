@@ -2,19 +2,22 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { clamp, errorText, isAcknowledgement, speechPart, stripForSpeech, takeSpeech } from '../client/format.js'
 
-test('speechPart keeps the first paragraph and drops display-only details', () => {
+test('speechPart keeps the spoken part and drops everything after the --- separator', () => {
   assert.equal(speechPart('已经查好了。'), '已经查好了。')
-  assert.equal(speechPart('已经查好了。\n\n| 项目 | 值 |\n| - | - |'), '已经查好了。')
+  assert.equal(speechPart('已经查好了。\n\n---\n\n| 项目 | 值 |\n| - | - |'), '已经查好了。')
+  assert.equal(speechPart('已经查好了。\n---\n细节'), '已经查好了。')
   assert.equal(speechPart('  已经查好了。  '), '已经查好了。')
-  assert.equal(speechPart('第一段\r\n\r\n细节'), '第一段')
-  // A single newline is still the same paragraph.
-  assert.equal(speechPart('第一句。\n第二句。'), '第一句。\n第二句。')
+  assert.equal(speechPart('第一段\r\n\r\n---\r\n细节'), '第一段')
+  // Without the explicit separator the whole reply is spoken.
+  assert.equal(speechPart('第一句。\n\n第二句。'), '第一句。\n\n第二句。')
+  // A table rule row is not the separator.
+  assert.equal(speechPart('看看这个。\n\n| 项目 | 值 |\n| - | - |'), '看看这个。\n\n| 项目 | 值 |\n| - | - |')
   assert.equal(speechPart(''), '')
   assert.equal(speechPart(undefined), '')
 })
 
 test('speechPart never grows backwards while a reply streams in', () => {
-  const full = '好的，我去查一下。\n\n细节：价格 12 元。'
+  const full = '好的，我去查一下。\n\n---\n\n细节：价格 12 元。'
   let previous = ''
   for (let index = 1; index <= full.length; index += 1) {
     const part = speechPart(full.slice(0, index))

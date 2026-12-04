@@ -181,7 +181,7 @@ window.__ModuleLoader__.load({
           'settings.firstText': '首字',
           'settings.firstAudio': '首声',
           'settings.billing': '在线语音会把音频/文本发给 DeepSeek 并按量计费（价格以官方文档为准）。本地引擎不出本机。',
-          'settings.note': '语音模式只朗读回复的第一段（不超过 100 个中文字符）；空行之后的细节只显示在对话里，不会被朗读。长任务交给后台执行。',
+          'settings.note': '语音模式只朗读回复中单独一行 --- 之前的部分（不超过 100 个中文字符）；分隔符之后的细节只显示在对话里，不会被朗读。长任务交给后台执行。',
           'settings.selftestCost': '自检会真实调用一次 TTS 与 ASR，产生极少量费用。',
           'settings.lang.auto': '自动',
           'settings.lang.zh': '中文',
@@ -280,7 +280,7 @@ window.__ModuleLoader__.load({
           'settings.firstText': 'first text',
           'settings.firstAudio': 'first audio',
           'settings.billing': 'Online speech sends audio/text to DeepSeek and is billed by usage (see the official pricing). Local engines stay on this machine.',
-          'settings.note': 'Voice mode reads only the first paragraph (at most 100 Chinese characters); anything after the first blank line stays in the chat and is never read aloud. Long tasks go to the background.',
+          'settings.note': 'Voice mode reads only the part before a line containing just --- (at most 100 Chinese characters); everything after that separator stays in the chat and is never read aloud. Long tasks go to the background.',
           'settings.selftestCost': 'The self-test performs one real TTS and ASR call and costs a tiny amount.',
           'settings.lang.auto': 'Auto',
           'settings.lang.zh': 'Chinese',
@@ -1222,17 +1222,29 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * The part of a reply a voice reads: everything before the first blank line.
-       * Voice-mode replies follow the convention that the first paragraph is spoken
-       * and everything after the blank line (details, tables, code) is display-only.
+       * The line that separates a spoken reply from display-only details.
+       * Voice-mode replies put `---` on its own line; everything after it is shown
+       * in the chat but never read aloud.
+       */
+      const DETAIL_SEPARATOR = /^[ \t]*-{3,}[ \t\r]*$/m
+
+      /**
+       * The part of a reply a voice reads: everything before the explicit `---`
+       * separator. A partial separator line still streaming in is held back, so the
+       * spoken prefix never grows, shrinks, or re-appears.
        * @param {unknown} input
        * @returns {string}
        */
       function speechPart(input) {
         if (typeof input !== 'string') return ''
         const text = input.replace(/^\s+/, '')
-        const blank = /\n[ \t]*\r?\n/.exec(text)
-        return (blank === null ? text : text.slice(0, blank.index)).trim()
+        const found = DETAIL_SEPARATOR.exec(text)
+        let head = found === null ? text : text.slice(0, found.index)
+        const lineBreak = head.lastIndexOf('\n')
+        const tail = head.slice(lineBreak + 1)
+        // An unfinished separator ("-", "--") must not be spoken as content.
+        if (/^[ \t]*-{1,2}$/.test(tail)) head = head.slice(0, head.length - tail.length)
+        return head.trim()
       }
 
       /**
@@ -1351,7 +1363,7 @@ window.__ModuleLoader__.load({
         return message === 'undefined' ? 'unknown' : /** @type {string} */ (message)
       }
 
-      Object.assign(exports, { clamp, speechPart, stripForSpeech, takeSpeech, isAcknowledgement, nowMs, errorText })
+      Object.assign(exports, { clamp, DETAIL_SEPARATOR, speechPart, stripForSpeech, takeSpeech, isAcknowledgement, nowMs, errorText })
     })
     modules.set('settings', (exports) => {
       // @ts-check
@@ -1509,7 +1521,7 @@ window.__ModuleLoader__.load({
       const MODE_KEY = 'dsh.lyrics.mode.'
       const MAX_SPOKEN_CHARS = 1500
       const HINT_MS = 4000
-      const VOICE_FALLBACK = '（语音模式：第一段用简短口语回答，不超过 100 个中文字符；空行之后的细节只显示、不朗读。）'
+      const VOICE_FALLBACK = '（语音模式：分隔符之前用简短口语回答，不超过 100 个中文字符；单独一行的 --- 之后是细节，只显示、不朗读。）'
 
       /**
        * One Session's voice loop: capture, recognition, the speech gate, barge-in.

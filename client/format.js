@@ -23,17 +23,29 @@ export function clamp(value, min, max) {
 }
 
 /**
- * The part of a reply a voice reads: everything before the first blank line.
- * Voice-mode replies follow the convention that the first paragraph is spoken
- * and everything after the blank line (details, tables, code) is display-only.
+ * The line that separates a spoken reply from display-only details.
+ * Voice-mode replies put `---` on its own line; everything after it is shown
+ * in the chat but never read aloud.
+ */
+export const DETAIL_SEPARATOR = /^[ \t]*-{3,}[ \t\r]*$/m
+
+/**
+ * The part of a reply a voice reads: everything before the explicit `---`
+ * separator. A partial separator line still streaming in is held back, so the
+ * spoken prefix never grows, shrinks, or re-appears.
  * @param {unknown} input
  * @returns {string}
  */
 export function speechPart(input) {
   if (typeof input !== 'string') return ''
   const text = input.replace(/^\s+/, '')
-  const blank = /\n[ \t]*\r?\n/.exec(text)
-  return (blank === null ? text : text.slice(0, blank.index)).trim()
+  const found = DETAIL_SEPARATOR.exec(text)
+  let head = found === null ? text : text.slice(0, found.index)
+  const lineBreak = head.lastIndexOf('\n')
+  const tail = head.slice(lineBreak + 1)
+  // An unfinished separator ("-", "--") must not be spoken as content.
+  if (/^[ \t]*-{1,2}$/.test(tail)) head = head.slice(0, head.length - tail.length)
+  return head.trim()
 }
 
 /**
