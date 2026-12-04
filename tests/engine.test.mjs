@@ -28,6 +28,7 @@ function harness({ blank = true, running = false, report = async () => true } = 
     store,
     sessionId: 'session-1',
     blankSession: blank,
+    hintMs: 5,
     submitText: () => {},
     onState: () => {},
     translate: key => key,
@@ -99,6 +100,14 @@ test('a running turn does not stop loaded history from being adopted', () => {
   engine.onChat({ partial: undefined, nodes: [user(1), assistant(1, '旧回答。'), user(2), assistant(2, '另一条旧回答。')] })
   assert.deepEqual(spoken, [])
   assert.equal(engine.epochTurn, 2)
+})
+
+test('a transient hint clears itself so the phase copy comes back', async () => {
+  const { engine } = harness({ running: true })
+  engine.submit('第一句')
+  assert.equal(engine.snapshot().notice, 'notice.queued')
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(engine.snapshot().notice, '')
 })
 
 test('a failure is posted into the conversation, not under the icon', async () => {

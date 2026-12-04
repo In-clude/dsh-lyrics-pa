@@ -183,6 +183,11 @@ export interface EngineOptions {
    * first turn must be spoken like any later one.
    */
   blankSession?: boolean
+  /**
+   * How long one transient dock hint stays before the phase copy returns;
+   * defaults to 4000 ms.
+   */
+  hintMs?: number
 }
 
 /** The `t(key)` callback the UI and the engine share. */

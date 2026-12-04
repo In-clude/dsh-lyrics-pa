@@ -583,7 +583,10 @@ window.__ModuleLoader__.load({
         .lyrics-wave { display: inline-flex; align-items: center; gap: 2px; height: 12px; }
         .lyrics-wave span { display: block; width: 2px; border-radius: 1px; background: currentColor; opacity: .7; transition: height 120ms linear; }
         .lyrics-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); }
-        .lyrics-status { color: var(--dsw-alias-label-primary); white-space: nowrap; }
+        .lyrics-status { color: var(--dsw-alias-label-primary); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+        .lyrics-status[data-hint="true"] { color: var(--dsw-alias-label-secondary); }
+        .lyrics-swap { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; transition: opacity 170ms ease, transform 170ms ease; }
+        .lyrics-swap[data-visible="false"] { opacity: 0; transform: translateY(2px); }
         .lyrics-meta { color: var(--dsw-alias-label-secondary); opacity: .8; white-space: nowrap; }
         .lyrics-level { width: 54px; height: 3px; border-radius: 2px; overflow: hidden; background: var(--dsw-alias-border-l1); }
         .lyrics-level i { display: block; height: 100%; background: var(--dsw-alias-brand-primary); transform-origin: left center; transition: transform 120ms linear; }
@@ -606,7 +609,6 @@ window.__ModuleLoader__.load({
         .lyrics-button { border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); border-radius: 7px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
         .lyrics-button:hover { border-color: var(--dsw-alias-border-l2); }
         .lyrics-alert { color: var(--dsw-alias-state-error-primary); }
-        .lyrics-hint { color: var(--dsw-alias-label-secondary); opacity: .8; }
         .lyrics-hero { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
         .lyrics-hero-button { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 180ms ease, color 180ms ease; }
         .lyrics-hero-button:hover { background: var(--dsw-alias-bg-layer-2); }
@@ -621,6 +623,7 @@ window.__ModuleLoader__.load({
         @keyframes lyrics-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
         @media (prefers-reduced-motion: reduce) {
           .lyrics-orb, .lyrics-orb[data-phase], .lyrics-hero-button[data-phase] .lyrics-hero-icon, .lyrics-hero-dot { animation: none; }
+          .lyrics-swap { transition: none; }
         }
       `
 
@@ -800,6 +803,56 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * Crossfade one piece of dock copy: the visible copy fades out, the pending one
+       * fades in, and returning to the copy already shown cancels the pending swap.
+       * The bar keeps one line and its width instead of growing a second row.
+       * @param {{ key: string, text: string, tagline: string, hint: boolean }} value
+       * @returns {{ shown: { key: string, text: string, tagline: string, hint: boolean }, visible: boolean }}
+       */
+      function useSwap(value) {
+        const [shown, setShown] = React.useState(value)
+        const [visible, setVisible] = React.useState(true)
+        const key = value.key
+        React.useEffect(() => {
+          if (key === shown.key) {
+            setVisible(true)
+            return undefined
+          }
+          setVisible(false)
+          const timer = setTimeout(() => {
+            setShown(value)
+            setVisible(true)
+          }, 140)
+          return () => clearTimeout(timer)
+        }, [key, shown])
+        return { shown, visible }
+      }
+
+      /**
+       * The dock's copy area: the phase phrase with the Lyrics tagline while idle, or
+       * one transient hint in their place, swapped with a crossfade and truncated to
+       * the bar's width.
+       * @param {{ label: string, tagline: string, hint: string }} props
+       * @returns {any}
+       */
+      function LyricsStatus(props) {
+        const hint = props.hint
+        const target = hint !== ''
+          ? { key: 'hint:' + hint, text: hint, tagline: '', hint: true }
+          : { key: 'label:' + props.label, text: props.label, tagline: props.tagline, hint: false }
+        const { shown, visible } = useSwap(target)
+        return h('span', { className: 'lyrics-swap', 'data-visible': String(visible) },
+          h('span', {
+            className: 'lyrics-status',
+            'data-hint': String(shown.hint),
+            role: 'status',
+            'aria-live': 'polite',
+          }, shown.text),
+          shown.tagline !== '' ? h('span', { className: 'lyrics-meta' }, shown.tagline) : null,
+        )
+      }
+
+      /**
        * The composer-dock presence: the Session's voice state plus its full controls.
        * @param {PresenceProps} props
        * @returns {any}
@@ -847,10 +900,11 @@ window.__ModuleLoader__.load({
               h('span', { style: { height: 8 + Math.round(snap.level * 4) } }),
               h('span', { style: { height: 5 + Math.round(snap.level * 6) } }),
             )),
-            active
-              ? h('span', { className: 'lyrics-status', role: 'status', 'aria-live': 'polite' }, phaseLabel)
-              : h('span', { className: 'lyrics-status' }, translate('open')),
-            active ? null : h('span', { className: 'lyrics-meta' }, translate('tagline')),
+            h(LyricsStatus, {
+              label: active ? phaseLabel : translate('open'),
+              tagline: active ? '' : translate('tagline'),
+              hint: snap.notice,
+            }),
             active ? h('span', { className: 'lyrics-level', 'aria-hidden': 'true' }, h('i', { style: { transform: `scaleX(${snap.level})` } })) : null,
             badge !== '' ? h('span', { className: 'lyrics-meta' }, badge) : null,
             h('span', { className: 'lyrics-spacer' }),
@@ -868,7 +922,6 @@ window.__ModuleLoader__.load({
             }, translate('resumeSpeaking')) : null,
           ),
           snap.error !== '' ? h('div', { className: 'lyrics-alert', role: 'alert' }, snap.error) : null,
-          snap.notice !== '' ? h('div', { className: 'lyrics-hint' }, snap.notice) : null,
         )
       }
       /**
@@ -1330,6 +1383,7 @@ window.__ModuleLoader__.load({
 
       const MODE_KEY = 'dsh.lyrics.mode.'
       const MAX_SPOKEN_CHARS = 1500
+      const HINT_MS = 4000
       const VOICE_FALLBACK = '（语音模式：请用简短口语回答，通常 1–3 句。）'
 
       /**
@@ -1400,6 +1454,9 @@ window.__ModuleLoader__.load({
           this.destroyed = false
           this.generation = 0
           this.suspended = false
+          this.hintMs = Number(options.hintMs) > 0 ? Number(options.hintMs) : HINT_MS
+          /** @type {ReturnType<typeof setTimeout> | undefined} */
+          this.hintTimer = undefined
           this.needsCalibration = true
           this.unsubscribeStore = this.store.subscribe(() => {
             const next = this.store.getSnapshot()
@@ -1498,7 +1555,7 @@ window.__ModuleLoader__.load({
           if (this.enabled || this.phase === 'requesting' || this.phase === 'arming') return
           this.enabled = true
           this.error = ''
-          this.notice = ''
+          this.hint('')
           this.fallback = false
           this.generation += 1
           this.abort = new AbortController()
@@ -1541,6 +1598,7 @@ window.__ModuleLoader__.load({
           this.truncated.clear()
           this.suppressed.clear()
           this.deferred = []
+          this.hint('')
           this.setPhase('off')
           if (this.modeArmed) await this.actions.setVoiceMode(this.sessionId, false)
           this.modeArmed = false
@@ -1554,7 +1612,7 @@ window.__ModuleLoader__.load({
         fail(message) {
           this.enabled = false
           this.error = ''
-          this.notice = ''
+          this.hint('')
           this.setPhase('error')
           void this.surface(message)
           void this.stopMicrophone()
@@ -1583,12 +1641,35 @@ window.__ModuleLoader__.load({
           if (this.destroyed) return
           if (shown) {
             this.error = ''
-            this.notice = ''
-            this.emit()
+            this.hint('')
             return
           }
           this.error = message
-          this.notice = ''
+          this.hint('')
+        }
+
+        /**
+         * Show one transient interaction hint in the dock for a few seconds. The
+         * presence swaps it into its label area and brings the phase copy back when
+         * it expires, so the composer keeps one line and its width.
+         * @param {string} text
+         * @returns {void}
+         */
+        hint(text) {
+          const message = String(text ?? '').trim()
+          if (this.hintTimer !== undefined) {
+            clearTimeout(this.hintTimer)
+            this.hintTimer = undefined
+          }
+          this.notice = message
+          if (message !== '') {
+            this.hintTimer = setTimeout(() => {
+              this.hintTimer = undefined
+              if (this.destroyed || this.notice !== message) return
+              this.notice = ''
+              this.emit()
+            }, this.hintMs)
+          }
           this.emit()
         }
 
@@ -1796,13 +1877,13 @@ window.__ModuleLoader__.load({
           this.setLatency({ asr: Math.round(nowMs() - started) })
           const value = String(text ?? '').trim()
           if (value === '') {
-            this.notice = this.t('notice.empty')
+            this.hint(this.t('notice.empty'))
             this.setPhase(this.speaker.paused ? 'speaking' : 'listening')
             if (this.speaker.paused) this.speaker.resume()
             return
           }
           if (isAcknowledgement(value) && wasPaused) {
-            this.notice = ''
+            this.hint('')
             this.setPhase('speaking')
             this.speaker.resume()
             return
@@ -1835,7 +1916,7 @@ window.__ModuleLoader__.load({
           }
           this.turnStartedAt = nowMs()
           this.setLatency({ firstText: 0, firstSpeech: 0 })
-          if (!failed) this.notice = this.running ? this.t('notice.queued') : ''
+          if (!failed) this.hint(this.running ? this.t('notice.queued') : '')
           this.setPhase('listening')
         }
 
@@ -2096,8 +2177,7 @@ window.__ModuleLoader__.load({
         async preview(text) {
           const engines = chooseEngines(this.settings, this.status, this.actions.hasSpeech())
           if (typeof speechSynthesis === 'undefined' && engines.tts === 'system') {
-            this.notice = this.t('notice.ttsBlocked')
-            this.emit()
+            this.hint(this.t('notice.ttsBlocked'))
             return
           }
           this.previewSpeaker?.stop()
@@ -2106,7 +2186,7 @@ window.__ModuleLoader__.load({
             getSettings: () => this.settings,
             fetchSpeech: (value) => this.fetchSpeech(value),
             onActive: () => {},
-            onError: (error) => { this.notice = this.t('error.tts') + '：' + this.describe(error); this.emit() },
+            onError: (error) => { this.hint(this.t('error.tts') + '：' + this.describe(error)) },
           })
           this.previewSpeaker = speaker
           speaker.enqueue(text)
@@ -2161,6 +2241,10 @@ window.__ModuleLoader__.load({
         async destroy() {
           this.destroyed = true
           this.generation += 1
+          if (this.hintTimer !== undefined) {
+            clearTimeout(this.hintTimer)
+            this.hintTimer = undefined
+          }
           try { this.unsubscribeStore?.() } catch (_unavailable) { /* noop */ }
           try { this.abort.abort() } catch (_unavailable) { /* noop */ }
           this.speaker.stop()

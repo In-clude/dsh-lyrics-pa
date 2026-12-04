@@ -30,6 +30,7 @@ import { Speaker } from './speaker.js'
 
 const MODE_KEY = 'dsh.lyrics.mode.'
 const MAX_SPOKEN_CHARS = 1500
+const HINT_MS = 4000
 const VOICE_FALLBACK = '（语音模式：请用简短口语回答，通常 1–3 句。）'
 
 /**
@@ -100,6 +101,9 @@ export class VoiceEngine {
     this.destroyed = false
     this.generation = 0
     this.suspended = false
+    this.hintMs = Number(options.hintMs) > 0 ? Number(options.hintMs) : HINT_MS
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    this.hintTimer = undefined
     this.needsCalibration = true
     this.unsubscribeStore = this.store.subscribe(() => {
       const next = this.store.getSnapshot()
@@ -198,7 +202,7 @@ export class VoiceEngine {
     if (this.enabled || this.phase === 'requesting' || this.phase === 'arming') return
     this.enabled = true
     this.error = ''
-    this.notice = ''
+    this.hint('')
     this.fallback = false
     this.generation += 1
     this.abort = new AbortController()
@@ -241,6 +245,7 @@ export class VoiceEngine {
     this.truncated.clear()
     this.suppressed.clear()
     this.deferred = []
+    this.hint('')
     this.setPhase('off')
     if (this.modeArmed) await this.actions.setVoiceMode(this.sessionId, false)
     this.modeArmed = false
@@ -254,7 +259,7 @@ export class VoiceEngine {
   fail(message) {
     this.enabled = false
     this.error = ''
-    this.notice = ''
+    this.hint('')
     this.setPhase('error')
     void this.surface(message)
     void this.stopMicrophone()
@@ -283,12 +288,35 @@ export class VoiceEngine {
     if (this.destroyed) return
     if (shown) {
       this.error = ''
-      this.notice = ''
-      this.emit()
+      this.hint('')
       return
     }
     this.error = message
-    this.notice = ''
+    this.hint('')
+  }
+
+  /**
+   * Show one transient interaction hint in the dock for a few seconds. The
+   * presence swaps it into its label area and brings the phase copy back when
+   * it expires, so the composer keeps one line and its width.
+   * @param {string} text
+   * @returns {void}
+   */
+  hint(text) {
+    const message = String(text ?? '').trim()
+    if (this.hintTimer !== undefined) {
+      clearTimeout(this.hintTimer)
+      this.hintTimer = undefined
+    }
+    this.notice = message
+    if (message !== '') {
+      this.hintTimer = setTimeout(() => {
+        this.hintTimer = undefined
+        if (this.destroyed || this.notice !== message) return
+        this.notice = ''
+        this.emit()
+      }, this.hintMs)
+    }
     this.emit()
   }
 
@@ -496,13 +524,13 @@ export class VoiceEngine {
     this.setLatency({ asr: Math.round(nowMs() - started) })
     const value = String(text ?? '').trim()
     if (value === '') {
-      this.notice = this.t('notice.empty')
+      this.hint(this.t('notice.empty'))
       this.setPhase(this.speaker.paused ? 'speaking' : 'listening')
       if (this.speaker.paused) this.speaker.resume()
       return
     }
     if (isAcknowledgement(value) && wasPaused) {
-      this.notice = ''
+      this.hint('')
       this.setPhase('speaking')
       this.speaker.resume()
       return
@@ -535,7 +563,7 @@ export class VoiceEngine {
     }
     this.turnStartedAt = nowMs()
     this.setLatency({ firstText: 0, firstSpeech: 0 })
-    if (!failed) this.notice = this.running ? this.t('notice.queued') : ''
+    if (!failed) this.hint(this.running ? this.t('notice.queued') : '')
     this.setPhase('listening')
   }
 
@@ -796,8 +824,7 @@ export class VoiceEngine {
   async preview(text) {
     const engines = chooseEngines(this.settings, this.status, this.actions.hasSpeech())
     if (typeof speechSynthesis === 'undefined' && engines.tts === 'system') {
-      this.notice = this.t('notice.ttsBlocked')
-      this.emit()
+      this.hint(this.t('notice.ttsBlocked'))
       return
     }
     this.previewSpeaker?.stop()
@@ -806,7 +833,7 @@ export class VoiceEngine {
       getSettings: () => this.settings,
       fetchSpeech: (value) => this.fetchSpeech(value),
       onActive: () => {},
-      onError: (error) => { this.notice = this.t('error.tts') + '：' + this.describe(error); this.emit() },
+      onError: (error) => { this.hint(this.t('error.tts') + '：' + this.describe(error)) },
     })
     this.previewSpeaker = speaker
     speaker.enqueue(text)
@@ -861,6 +888,10 @@ export class VoiceEngine {
   async destroy() {
     this.destroyed = true
     this.generation += 1
+    if (this.hintTimer !== undefined) {
+      clearTimeout(this.hintTimer)
+      this.hintTimer = undefined
+    }
     try { this.unsubscribeStore?.() } catch (_unavailable) { /* noop */ }
     try { this.abort.abort() } catch (_unavailable) { /* noop */ }
     this.speaker.stop()
