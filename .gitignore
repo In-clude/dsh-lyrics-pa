@@ -1,5 +1,10 @@
 node_modules/
 dist/
+# Local secrets — the host reads DEEPSEEK_API_KEY; never commit credentials.
+.env
+.env.*
+*.pem
+*.key
 PLAN.md
 *.log
 .DS_Store
