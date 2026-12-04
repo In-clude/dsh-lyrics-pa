@@ -27,6 +27,8 @@ test('normalizeSettings keeps known fields and clamps the rate', () => {
   assert.equal(normalizeSettings({ rate: 0.1 }).rate, 0.8)
   assert.equal(normalizeSettings({ asrEngine: 'nope' }).asrEngine, 'auto')
   assert.equal(normalizeSettings({ deepseekVoice: 'nope' }).deepseekVoice, 'stella')
+  assert.equal(normalizeSettings({ prompt: '  keep  ' }).prompt, '  keep  ')
+  assert.equal(normalizeSettings({ prompt: 42 }).prompt, '')
 })
 
 test('chooseEngines prefers DeepSeek on the official route, then local', () => {

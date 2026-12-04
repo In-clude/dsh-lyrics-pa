@@ -92,6 +92,7 @@ window.__ModuleLoader__.load({
             refreshStatus: actions.refreshStatus,
             runSelfTest: actions.runSelfTest,
             updateSettings: actions.updateSettings,
+            savePrompt: actions.savePrompt,
           }),
         }, LyricsSettings))
         ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
@@ -193,6 +194,15 @@ window.__ModuleLoader__.load({
           'settings.noCredential': '没有 DeepSeek 凭据',
           'settings.accountRejected': '账号登录令牌不被语音 API 接受，请配置 API Key',
           'settings.retry': '重试',
+          'settings.prompt': '语音提示词',
+          'settings.promptHint': '语音模式开启时，这段文字会插入系统提示词。保存后从下一回合生效；「恢复默认」回到内置版本。',
+          'settings.promptSave': '保存提示词',
+          'settings.promptReset': '恢复默认',
+          'settings.promptSaved': '已保存',
+          'settings.promptFailed': '保存失败',
+          'settings.promptUsingDefault': '内置默认',
+          'settings.promptCustom': '自定义',
+          'settings.promptUnavailable': '无法从宿主读取默认提示词，可先手动输入。',
           'error.mic': '无法访问麦克风，请检查浏览器权限。',
           'error.micMissing': '这个浏览器不支持麦克风录音。',
           'error.micPermission': '麦克风权限被拒绝，请在浏览器设置里允许。',
@@ -283,6 +293,15 @@ window.__ModuleLoader__.load({
           'settings.noCredential': 'No DeepSeek credential',
           'settings.accountRejected': 'Account token is not accepted by the speech API; configure an API key',
           'settings.retry': 'Retry',
+          'settings.prompt': 'Voice prompt',
+          'settings.promptHint': 'While voice mode is on, this text is inserted into the system prompt. A save applies from the next turn; Restore default returns to the built-in text.',
+          'settings.promptSave': 'Save prompt',
+          'settings.promptReset': 'Restore default',
+          'settings.promptSaved': 'Saved',
+          'settings.promptFailed': 'Save failed',
+          'settings.promptUsingDefault': 'Built-in default',
+          'settings.promptCustom': 'Custom',
+          'settings.promptUnavailable': 'The host default is unavailable; type the text you want.',
           'error.mic': 'Cannot access the microphone. Check the browser permission.',
           'error.micMissing': 'This browser cannot record audio.',
           'error.micPermission': 'Microphone permission was denied. Allow it in the browser.',
@@ -343,7 +362,33 @@ window.__ModuleLoader__.load({
         })
         /** @type {Set<() => void>} */
         const resetListeners = new Set()
+
+        /**
+         * Push the stored voice-mode guidance to the host. The host keeps it in
+         * memory, so the page re-pushes on start-up, on reconnect, and right before
+         * voice mode turns on.
+         * @param {string} text
+         * @returns {Promise<{ ok: boolean, message?: string }>}
+         */
+        const pushPrompt = async (text) => {
+          try {
+            const response = await fetch('/api/lyrics/prompt', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: typeof text === 'string' ? text : '' }),
+            })
+            if (!response.ok) {
+              const payload = await response.json().catch(() => undefined)
+              return { ok: false, message: payload?.error?.message ?? `HTTP ${response.status}` }
+            }
+            return { ok: true }
+          } catch (error) {
+            return { ok: false, message: errorText(error) }
+          }
+        }
+
         const offReset = ctx.on('connection/reset', () => {
+          void pushPrompt(store.getSnapshot().settings.prompt)
           for (const listener of [...resetListeners]) {
             try { listener() } catch (_unavailable) { /* listener failure is contained */ }
           }
@@ -352,6 +397,10 @@ window.__ModuleLoader__.load({
           try { offReset?.() } catch (_unavailable) { /* noop */ }
           resetListeners.clear()
         })
+
+        // The host restarted with the page (or this is a fresh load): restore the
+        // custom guidance before any voice-mode turn can be assembled.
+        void pushPrompt(store.getSnapshot().settings.prompt)
 
         /**
          * Read the host status route for one Session (or the default route).
@@ -403,6 +452,8 @@ window.__ModuleLoader__.load({
           setVoiceMode: async (sessionId, enabled) => {
             if (commands === undefined) return { ok: false, reason: 'commands-unavailable' }
             try {
+              // Ship the guidance first so the section never turns on with stale text.
+              if (enabled) await pushPrompt(store.getSnapshot().settings.prompt)
               const result = await commands.execute(sessionId, enabled ? '/voice on' : '/voice off', [])
               if (!result.ok) return { ok: false, reason: result.error?.message ?? 'command-failed' }
               return { ok: result.value !== undefined, reason: result.value === undefined ? 'command-unmatched' : undefined }
@@ -426,6 +477,13 @@ window.__ModuleLoader__.load({
           refreshStatus,
           runSelfTest,
           updateSettings: (patch) => store.patchSettings(patch),
+          savePrompt: async (text) => {
+            const result = await pushPrompt(text)
+            // Keep the persisted value and the host in step: a rejected text must not
+            // leave the page claiming a guidance the host never received.
+            if (result.ok) store.patchSettings({ prompt: text })
+            return result
+          },
           onConnectionReset: (listener) => {
             resetListeners.add(listener)
             return () => { resetListeners.delete(listener) }
@@ -544,6 +602,7 @@ window.__ModuleLoader__.load({
        * @property {(sessionId: string) => Promise<EngineStatus | null>} refreshStatus
        * @property {() => Promise<void>} runSelfTest
        * @property {(patch: SettingsPatch) => void} updateSettings
+       * @property {(text: string) => Promise<{ ok: boolean, message?: string }>} savePrompt
        */
 
       const h = React.createElement
@@ -602,6 +661,8 @@ window.__ModuleLoader__.load({
         .lyrics-field { display: flex; flex-direction: column; gap: 3px; }
         .lyrics-field > span { color: var(--dsw-alias-label-secondary); }
         .lyrics-field select, .lyrics-field input[type="range"] { width: 100%; }
+        .lyrics-field textarea { width: 100%; min-height: 150px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 6px 8px; font-size: 11px; line-height: 1.5; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
+        .lyrics-prompt { grid-column: 1 / -1; }
         .lyrics-field select { border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 3px 6px; font-size: 12px; }
         .lyrics-check { display: flex; align-items: center; gap: 6px; flex-direction: row; }
         .lyrics-note { grid-column: 1 / -1; color: var(--dsw-alias-label-secondary); opacity: .75; font-size: 11px; }
@@ -965,7 +1026,34 @@ window.__ModuleLoader__.load({
         const snap = useStore(props.store)
         const settings = snap.settings
         const [voices, setVoices] = React.useState([])
+        /** @type {[string | null, (value: string | null) => void]} */
+        const promptDraftState = React.useState(/** @type {string | null} */ (null))
+        const [promptDraft, setPromptDraft] = promptDraftState
+        const [promptNote, setPromptNote] = React.useState('')
         const translate = React.useCallback((key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)), [props.t])
+
+        const promptDefault = snap.status?.prompt?.default ?? ''
+        const effectivePrompt = settings.prompt !== '' ? settings.prompt : promptDefault
+        const shownPrompt = promptDraft ?? effectivePrompt
+
+        // A save (or a status refresh) replaces the source text: drop the local draft.
+        React.useEffect(() => {
+          setPromptDraft(null)
+        }, [settings.prompt, promptDefault, setPromptDraft])
+
+        /** @param {string} text */
+        const savePrompt = (text) => {
+          setPromptNote('')
+          void (async () => {
+            const result = await props.savePrompt(text)
+            if (!result.ok) {
+              setPromptNote(translate('settings.promptFailed') + '：' + (result.message ?? ''))
+              return
+            }
+            setPromptDraft(null)
+            setPromptNote(translate('settings.promptSaved'))
+          })()
+        }
 
         React.useEffect(() => {
           void props.refreshStatus('')
@@ -1069,6 +1157,26 @@ window.__ModuleLoader__.load({
             h('input', { type: 'checkbox', checked: settings.handsFree, onChange: (event) => update({ handsFree: event.target.checked }) }),
             h('span', null, translate('settings.handsFree')),
           ),
+          h('label', { className: 'lyrics-field lyrics-prompt' },
+            h('span', null, translate('settings.prompt')),
+            h('textarea', {
+              rows: 9,
+              spellCheck: false,
+              value: shownPrompt,
+              placeholder: translate('settings.promptUnavailable'),
+              onChange: (event) => {
+                setPromptDraft(event.target.value)
+                if (promptNote !== '') setPromptNote('')
+              },
+            }),
+          ),
+          h('div', { className: 'lyrics-buttons' },
+            h('button', { type: 'button', className: 'lyrics-button', onClick: () => savePrompt(shownPrompt === promptDefault ? '' : shownPrompt) }, translate('settings.promptSave')),
+            h('button', { type: 'button', className: 'lyrics-button', onClick: () => savePrompt('') }, translate('settings.promptReset')),
+            h('span', { className: 'lyrics-meta' }, settings.prompt === '' ? translate('settings.promptUsingDefault') : translate('settings.promptCustom')),
+            promptNote !== '' ? h('span', { className: 'lyrics-meta', role: 'status' }, promptNote) : null,
+          ),
+          h('div', { className: 'lyrics-note' }, translate('settings.promptHint')),
           h('div', { className: 'lyrics-buttons' },
             h('button', { type: 'button', className: 'lyrics-button', disabled: snap.selftest?.status === 'running', onClick: () => void props.runSelfTest() }, snap.selftest?.status === 'running' ? translate('settings.testing') : translate('settings.selftest')),
             h('button', { type: 'button', className: 'lyrics-button', onClick: () => void props.refreshStatus('') }, translate('settings.refresh')),
@@ -1261,6 +1369,7 @@ window.__ModuleLoader__.load({
         speakMode: 'stream',
         bargeIn: true,
         bargeSensitivity: 'medium',
+        prompt: '',
       }
 
       /** @type {Record<string, readonly string[]>} */
@@ -1286,6 +1395,8 @@ window.__ModuleLoader__.load({
           if ((/** @type {readonly string[]} */ (ALLOWED[key])).includes(/** @type {string} */ (source[key]))) writable[key] = source[key]
         }
         if (typeof source.systemVoice === 'string') next.systemVoice = source.systemVoice
+        // Custom voice-mode guidance; an empty string means the host default is used.
+        if (typeof source.prompt === 'string') next.prompt = source.prompt
         const rate = Number(source.rate)
         if (Number.isFinite(rate)) next.rate = clamp(rate, 0.8, 1.3)
         if (typeof source.handsFree === 'boolean') next.handsFree = source.handsFree

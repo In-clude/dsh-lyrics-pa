@@ -27,6 +27,7 @@ export const DEFAULTS = {
   speakMode: 'stream',
   bargeIn: true,
   bargeSensitivity: 'medium',
+  prompt: '',
 }
 
 /** @type {Record<string, readonly string[]>} */
@@ -52,6 +53,8 @@ export function normalizeSettings(raw) {
     if ((/** @type {readonly string[]} */ (ALLOWED[key])).includes(/** @type {string} */ (source[key]))) writable[key] = source[key]
   }
   if (typeof source.systemVoice === 'string') next.systemVoice = source.systemVoice
+  // Custom voice-mode guidance; an empty string means the host default is used.
+  if (typeof source.prompt === 'string') next.prompt = source.prompt
   const rate = Number(source.rate)
   if (Number.isFinite(rate)) next.rate = clamp(rate, 0.8, 1.3)
   if (typeof source.handsFree === 'boolean') next.handsFree = source.handsFree

@@ -6,7 +6,8 @@
  * 1. a per-Session voice-mode prompt section plus its `/voice on|off|status`
  *    command (the only supported client -> host session-state channel); the
  *    section is registered only while some Session has voice mode on, so a
- *    closed voice mode leaves no prompt behind;
+ *    closed voice mode leaves no prompt behind, and the settings page may push
+ *    custom text for it at runtime;
  * 2. browser-facing DeepSeek ASR/TTS routes on the authenticated
  *    `ctx.connection.fetch` carrier, so the page never sees the API key;
  * 3. credential/route discovery used to decide whether those engines are
@@ -27,6 +28,8 @@ const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 const MAX_TTS_CHARS = 10_000;
 const MAX_TTS_BODY_BYTES = 64 * 1024;
 const MAX_ASR_BYTES = 8 * 1024 * 1024;
+const MAX_PROMPT_CHARS = 12_000;
+const MAX_PROMPT_BYTES = 32 * 1024;
 const UPSTREAM_TIMEOUT_MS = 60_000;
 const SELFTEST_SENTENCE = '你好，这是一次语音测试。';
 /** Voices advertised by the DeepSeek TTS endpoint. */
@@ -73,6 +76,15 @@ export function resolveLyricsConfig(config) {
         ? source.baseUrl.replace(/\/+$/, '')
         : DEFAULT_BASE_URL;
     return { section, baseUrl };
+}
+/**
+ * Resolve the guidance text an active Session receives.
+ * @param settings Validated config; its `section` is the fallback.
+ * @param state Shared plugin state.
+ * @returns The page's custom text when set, otherwise the configured default.
+ */
+export function resolveVoicePrompt(settings, state) {
+    return state.customPrompt !== undefined ? state.customPrompt : settings.section;
 }
 /**
  * Read the Session id behind a Cordis agent handle.
@@ -434,7 +446,41 @@ export async function handleStatus(request, ctx, settings, state) {
             asr: { deepseek: { available, source: auth?.kind ?? null, reason } },
             tts: { deepseek: { available, voices: VOICES, reason } },
             local: { sensevoice },
+            prompt: { default: settings.section, custom: state.customPrompt ?? null },
         });
+    }
+    catch (error) {
+        return failureResponse(error);
+    }
+}
+/**
+ * `POST /api/lyrics/prompt` — store the settings page's voice-mode guidance.
+ * An empty or whitespace-only text clears the override, restoring the default.
+ * @param request Browser request carrying `{text}`.
+ * @param settings Validated config.
+ * @param state Shared plugin state.
+ * @returns JSON `{ok, custom}` or a mapped error.
+ */
+export async function handlePrompt(request, settings, state) {
+    try {
+        let body;
+        try {
+            body = await request.json();
+        }
+        catch (_invalidJson) {
+            return errorResponse(400, 'bad-json', '请求体不是合法 JSON');
+        }
+        if (typeof body?.text !== 'string')
+            return errorResponse(400, 'bad-prompt', '提示词必须是字符串');
+        const text = body.text;
+        if (text.trim() !== '') {
+            if (charCount(text) > MAX_PROMPT_CHARS)
+                return errorResponse(413, 'prompt-too-long', `语音提示词超过 ${MAX_PROMPT_CHARS} 字符`);
+            if (utf8Bytes(text) > MAX_PROMPT_BYTES)
+                return errorResponse(413, 'prompt-too-large', '语音提示词超过 32 KiB');
+        }
+        state.customPrompt = text.trim() === '' ? undefined : text;
+        return jsonResponse({ ok: true, custom: state.customPrompt ?? null });
     }
     catch (error) {
         return failureResponse(error);
@@ -557,7 +603,7 @@ export function apply(ctx, config) {
                 if (agent === undefined || agent === null)
                     return '';
                 const sessionId = sessionIdOf(agent);
-                return sessionId !== undefined && state.active.has(sessionId) ? settings.section : '';
+                return sessionId !== undefined && state.active.has(sessionId) ? resolveVoicePrompt(settings, state) : '';
             },
         });
         state.removeSection = () => {
@@ -649,6 +695,12 @@ export function apply(ctx, config) {
             requestBody: 'buffered',
             fetch: (request) => handleSelftest(request, ctx, settings, state),
         }), 'dsh-lyrics: selftest route');
+        scope.effect(() => connection.fetch.register({
+            path: '/api/lyrics/prompt',
+            methods: ['POST'],
+            requestBody: 'buffered',
+            fetch: (request) => handlePrompt(request, settings, state),
+        }), 'dsh-lyrics: prompt route');
     });
     ctx.effect(() => () => {
         closeSection();

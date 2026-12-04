@@ -46,6 +46,8 @@ export interface Settings {
   speakMode: 'stream' | 'final'
   bargeIn: boolean
   bargeSensitivity: 'low' | 'medium' | 'high'
+  /** Custom voice-mode guidance; empty means the host default applies. */
+  prompt: string
 }
 
 /** A partial settings update: the store, the settings page, and the engine accept one. */
@@ -162,10 +164,17 @@ export interface EngineActions {
   runSelfTest(): Promise<void>
 }
 
+/** Outcome of writing the custom voice-mode guidance to the host. */
+export interface PromptSave {
+  ok: boolean
+  message?: string
+}
+
 /** The full action surface `createActions` returns and the slot injects. */
 export interface PluginActions extends EngineActions {
   store: Store
   updateSettings(patch: SettingsPatch): void
+  savePrompt(text: string): Promise<PromptSave>
   onConnectionReset(listener: () => void): () => void
 }
 

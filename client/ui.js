@@ -48,6 +48,7 @@ import { useStore } from './store.js'
  * @property {(sessionId: string) => Promise<EngineStatus | null>} refreshStatus
  * @property {() => Promise<void>} runSelfTest
  * @property {(patch: SettingsPatch) => void} updateSettings
+ * @property {(text: string) => Promise<{ ok: boolean, message?: string }>} savePrompt
  */
 
 const h = React.createElement
@@ -106,6 +107,8 @@ const STYLE = `
   .lyrics-field { display: flex; flex-direction: column; gap: 3px; }
   .lyrics-field > span { color: var(--dsw-alias-label-secondary); }
   .lyrics-field select, .lyrics-field input[type="range"] { width: 100%; }
+  .lyrics-field textarea { width: 100%; min-height: 150px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 6px 8px; font-size: 11px; line-height: 1.5; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; resize: vertical; }
+  .lyrics-prompt { grid-column: 1 / -1; }
   .lyrics-field select { border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 3px 6px; font-size: 12px; }
   .lyrics-check { display: flex; align-items: center; gap: 6px; flex-direction: row; }
   .lyrics-note { grid-column: 1 / -1; color: var(--dsw-alias-label-secondary); opacity: .75; font-size: 11px; }
@@ -469,7 +472,34 @@ export function LyricsSettings(props) {
   const snap = useStore(props.store)
   const settings = snap.settings
   const [voices, setVoices] = React.useState([])
+  /** @type {[string | null, (value: string | null) => void]} */
+  const promptDraftState = React.useState(/** @type {string | null} */ (null))
+  const [promptDraft, setPromptDraft] = promptDraftState
+  const [promptNote, setPromptNote] = React.useState('')
   const translate = React.useCallback((key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)), [props.t])
+
+  const promptDefault = snap.status?.prompt?.default ?? ''
+  const effectivePrompt = settings.prompt !== '' ? settings.prompt : promptDefault
+  const shownPrompt = promptDraft ?? effectivePrompt
+
+  // A save (or a status refresh) replaces the source text: drop the local draft.
+  React.useEffect(() => {
+    setPromptDraft(null)
+  }, [settings.prompt, promptDefault, setPromptDraft])
+
+  /** @param {string} text */
+  const savePrompt = (text) => {
+    setPromptNote('')
+    void (async () => {
+      const result = await props.savePrompt(text)
+      if (!result.ok) {
+        setPromptNote(translate('settings.promptFailed') + '：' + (result.message ?? ''))
+        return
+      }
+      setPromptDraft(null)
+      setPromptNote(translate('settings.promptSaved'))
+    })()
+  }
 
   React.useEffect(() => {
     void props.refreshStatus('')
@@ -573,6 +603,26 @@ export function LyricsSettings(props) {
       h('input', { type: 'checkbox', checked: settings.handsFree, onChange: (event) => update({ handsFree: event.target.checked }) }),
       h('span', null, translate('settings.handsFree')),
     ),
+    h('label', { className: 'lyrics-field lyrics-prompt' },
+      h('span', null, translate('settings.prompt')),
+      h('textarea', {
+        rows: 9,
+        spellCheck: false,
+        value: shownPrompt,
+        placeholder: translate('settings.promptUnavailable'),
+        onChange: (event) => {
+          setPromptDraft(event.target.value)
+          if (promptNote !== '') setPromptNote('')
+        },
+      }),
+    ),
+    h('div', { className: 'lyrics-buttons' },
+      h('button', { type: 'button', className: 'lyrics-button', onClick: () => savePrompt(shownPrompt === promptDefault ? '' : shownPrompt) }, translate('settings.promptSave')),
+      h('button', { type: 'button', className: 'lyrics-button', onClick: () => savePrompt('') }, translate('settings.promptReset')),
+      h('span', { className: 'lyrics-meta' }, settings.prompt === '' ? translate('settings.promptUsingDefault') : translate('settings.promptCustom')),
+      promptNote !== '' ? h('span', { className: 'lyrics-meta', role: 'status' }, promptNote) : null,
+    ),
+    h('div', { className: 'lyrics-note' }, translate('settings.promptHint')),
     h('div', { className: 'lyrics-buttons' },
       h('button', { type: 'button', className: 'lyrics-button', disabled: snap.selftest?.status === 'running', onClick: () => void props.runSelfTest() }, snap.selftest?.status === 'running' ? translate('settings.testing') : translate('settings.selftest')),
       h('button', { type: 'button', className: 'lyrics-button', onClick: () => void props.refreshStatus('') }, translate('settings.refresh')),

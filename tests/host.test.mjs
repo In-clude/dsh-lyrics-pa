@@ -6,11 +6,13 @@ import {
   currentProvider,
   DEFAULT_SECTION,
   handleAsr,
+  handlePrompt,
   handleSelftest,
   handleStatus,
   handleTts,
   resolveDeepSeekAuth,
   resolveLyricsConfig,
+  resolveVoicePrompt,
   VOICES,
 } from '../index.js'
 
@@ -94,6 +96,14 @@ function asrRequest(bytes) {
   return new Request('http://localhost/api/lyrics/asr', { method: 'POST', body: bytes })
 }
 
+function promptRequest(body) {
+  return new Request('http://localhost/api/lyrics/prompt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  })
+}
+
 test('resolveLyricsConfig keeps defaults and normalizes overrides', () => {
   assert.equal(SETTINGS.section, DEFAULT_SECTION)
   assert.equal(SETTINGS.baseUrl, 'https://api.deepseek.com')
@@ -112,7 +122,7 @@ test('default voice guidance is background-first and brevity-first', () => {
   assert.match(DEFAULT_SECTION, /Never read formatting aloud/)
 })
 
-test('apply registers the command and four routes without a prompt section', () => {
+test('apply registers the command and five routes without a prompt section', () => {
   const ctx = fakeCtx()
   apply(ctx, undefined)
   // Voice mode is off at load, so nothing is added to the system prompt yet.
@@ -129,12 +139,12 @@ test('apply registers the command and four routes without a prompt section', () 
       ['/api/lyrics/asr', 'POST', 'streaming'],
       ['/api/lyrics/tts', 'POST', 'buffered'],
       ['/api/lyrics/selftest', 'POST', 'buffered'],
+      ['/api/lyrics/prompt', 'POST', 'buffered'],
     ],
   )
 })
 
-test('the voice command adds the section on and withdraws it on off', () => {
-  const ctx = fakeCtx()
+test('the voice command adds the section on and withdraws it on off', () => {  const ctx = fakeCtx()
   apply(ctx, { section: 'CUSTOM GUIDANCE' })
   const [command] = ctx.registered.commands
   const agent = { session: { id: 's1' } }
@@ -195,6 +205,48 @@ test('the section stays registered while any Session still has voice mode on', (
 
   command.handler({ agent: two, rawInput: 'off' })
   assert.deepEqual(ctx.registered.sections, [])
+})
+
+test('the prompt route swaps the live section text and restores the default', async () => {
+  const ctx = fakeCtx()
+  apply(ctx, { section: 'CUSTOM GUIDANCE' })
+  const [command] = ctx.registered.commands
+  const route = ctx.registered.routes.find(entry => entry.path === '/api/lyrics/prompt')
+  const agent = { session: { id: 's1' } }
+
+  command.handler({ agent, rawInput: 'on' })
+  const [section] = ctx.registered.sections
+  assert.equal(section.text({ agent }), 'CUSTOM GUIDANCE')
+
+  const saved = await route.fetch(promptRequest({ text: 'CUSTOM FROM SETTINGS' }))
+  assert.equal(saved.status, 200)
+  assert.deepEqual(await saved.json(), { ok: true, custom: 'CUSTOM FROM SETTINGS' })
+  assert.equal(section.text({ agent }), 'CUSTOM FROM SETTINGS')
+
+  const cleared = await route.fetch(promptRequest({ text: '   ' }))
+  assert.deepEqual(await cleared.json(), { ok: true, custom: null })
+  assert.equal(section.text({ agent }), 'CUSTOM GUIDANCE')
+})
+
+test('handlePrompt validates the text and resolveVoicePrompt follows the state', async () => {
+  const settings = resolveLyricsConfig({ section: 'FALLBACK' })
+  const state = createHostState()
+  assert.equal(resolveVoicePrompt(settings, state), 'FALLBACK')
+
+  const saved = await handlePrompt(promptRequest({ text: 'MY PROMPT' }), settings, state)
+  assert.equal(saved.status, 200)
+  assert.equal(state.customPrompt, 'MY PROMPT')
+  assert.equal(resolveVoicePrompt(settings, state), 'MY PROMPT')
+
+  assert.equal((await handlePrompt(promptRequest('{not json'), settings, state)).status, 400)
+  assert.equal((await handlePrompt(promptRequest({ text: 42 }), settings, state)).status, 400)
+  assert.equal((await handlePrompt(promptRequest({ text: 'x'.repeat(12_001) }), settings, state)).status, 413)
+  assert.equal(state.customPrompt, 'MY PROMPT')
+
+  const cleared = await handlePrompt(promptRequest({ text: '' }), settings, state)
+  assert.deepEqual(await cleared.json(), { ok: true, custom: null })
+  assert.equal(state.customPrompt, undefined)
+  assert.equal(resolveVoicePrompt(settings, state), 'FALLBACK')
 })
 
 test('resolveDeepSeekAuth prefers the credential store, then env, then the account token', async () => {
@@ -357,6 +409,8 @@ test('handleStatus reports availability, route, and local recognition without ne
     assert.equal(payload.tts.deepseek.available, true)
     assert.deepEqual(payload.tts.deepseek.voices, VOICES)
     assert.equal(payload.local.sensevoice, true)
+    assert.equal(payload.prompt.default, DEFAULT_SECTION)
+    assert.equal(payload.prompt.custom, null)
   })
 })
 

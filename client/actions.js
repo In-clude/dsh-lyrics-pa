@@ -36,7 +36,33 @@ export function createActions(ctx, store) {
   })
   /** @type {Set<() => void>} */
   const resetListeners = new Set()
+
+  /**
+   * Push the stored voice-mode guidance to the host. The host keeps it in
+   * memory, so the page re-pushes on start-up, on reconnect, and right before
+   * voice mode turns on.
+   * @param {string} text
+   * @returns {Promise<{ ok: boolean, message?: string }>}
+   */
+  const pushPrompt = async (text) => {
+    try {
+      const response = await fetch('/api/lyrics/prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: typeof text === 'string' ? text : '' }),
+      })
+      if (!response.ok) {
+        const payload = await response.json().catch(() => undefined)
+        return { ok: false, message: payload?.error?.message ?? `HTTP ${response.status}` }
+      }
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, message: errorText(error) }
+    }
+  }
+
   const offReset = ctx.on('connection/reset', () => {
+    void pushPrompt(store.getSnapshot().settings.prompt)
     for (const listener of [...resetListeners]) {
       try { listener() } catch (_unavailable) { /* listener failure is contained */ }
     }
@@ -45,6 +71,10 @@ export function createActions(ctx, store) {
     try { offReset?.() } catch (_unavailable) { /* noop */ }
     resetListeners.clear()
   })
+
+  // The host restarted with the page (or this is a fresh load): restore the
+  // custom guidance before any voice-mode turn can be assembled.
+  void pushPrompt(store.getSnapshot().settings.prompt)
 
   /**
    * Read the host status route for one Session (or the default route).
@@ -96,6 +126,8 @@ export function createActions(ctx, store) {
     setVoiceMode: async (sessionId, enabled) => {
       if (commands === undefined) return { ok: false, reason: 'commands-unavailable' }
       try {
+        // Ship the guidance first so the section never turns on with stale text.
+        if (enabled) await pushPrompt(store.getSnapshot().settings.prompt)
         const result = await commands.execute(sessionId, enabled ? '/voice on' : '/voice off', [])
         if (!result.ok) return { ok: false, reason: result.error?.message ?? 'command-failed' }
         return { ok: result.value !== undefined, reason: result.value === undefined ? 'command-unmatched' : undefined }
@@ -119,6 +151,13 @@ export function createActions(ctx, store) {
     refreshStatus,
     runSelfTest,
     updateSettings: (patch) => store.patchSettings(patch),
+    savePrompt: async (text) => {
+      const result = await pushPrompt(text)
+      // Keep the persisted value and the host in step: a rejected text must not
+      // leave the page claiming a guidance the host never received.
+      if (result.ok) store.patchSettings({ prompt: text })
+      return result
+    },
     onConnectionReset: (listener) => {
       resetListeners.add(listener)
       return () => { resetListeners.delete(listener) }

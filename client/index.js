@@ -51,6 +51,7 @@ export function apply(ctx) {
       refreshStatus: actions.refreshStatus,
       runSelfTest: actions.runSelfTest,
       updateSettings: actions.updateSettings,
+      savePrompt: actions.savePrompt,
     }),
   }, LyricsSettings))
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
