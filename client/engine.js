@@ -638,10 +638,16 @@ export class VoiceEngine {
       if (this.turnStartedAt > 0 && this.latency.firstSpeech === 0) {
         this.setLatency({ firstSpeech: Math.round(nowMs() - this.turnStartedAt) })
       }
-      if (this.phase === 'listening') this.setPhase('speaking')
+      if (this.phase === 'listening' || this.phase === 'paused') this.setPhase('speaking')
       return
     }
     if (this.phase !== 'speaking') return
+    if (this.suspended) {
+      // The page is hidden: the queue finished, but capture stays off until the
+      // page is visible again, so do not fall back into listening here.
+      this.setPhase('paused')
+      return
+    }
     if (this.settings.handsFree) {
       this.setPhase('listening')
       return
@@ -710,7 +716,9 @@ export class VoiceEngine {
    */
   onChat(chat) {
     this.applyChat(chat)
-    if (!this.enabled || this.suspended) return
+    // Playback is deliberately not gated on the page being visible: a reply that
+    // arrives while the user reads another tab must still be read out.
+    if (!this.enabled) return
     // Adopt chat that arrives after the engine started as a baseline instead
     // of reading old history aloud — but only while it is genuinely history.
     // A Session that started blank has no history to adopt: every turn it
@@ -848,11 +856,25 @@ export class VoiceEngine {
     await this.actions.setVoiceMode(this.sessionId, true)
   }
 
+  /**
+   * Enter background mode when the page is hidden: capture stops, output does
+   * not. Playback keeps running so a reply arriving while the user reads another
+   * tab is still spoken, and onChat keeps queueing the sentences it streams in.
+   * @returns {Promise<void>}
+   */
   async suspend() {
     if (!this.enabled || this.suspended) return
     this.suspended = true
-    if (this.speaker.busy) this.speaker.pause()
+    // Drop capture state: the frames around the switch belong to a listening
+    // session that is over, not to the next utterance.
+    this.utterance = []
+    this.ring = []
+    this.vad.reset(this.threshold())
     await this.stopMicrophone()
+    if (this.phase === 'speaking' || this.phase === 'transcribing' || this.phase === 'submitting') {
+      this.emit()
+      return
+    }
     this.setPhase('paused')
   }
 
@@ -864,6 +886,10 @@ export class VoiceEngine {
       if (this.speaker.paused) {
         this.setPhase('speaking')
         this.speaker.resume()
+      } else if (this.speaker.busy) {
+        // The queue kept reading while hidden; stay in speaking so barge-in
+        // resumes together with capture.
+        this.setPhase('speaking')
       } else {
         this.setPhase('listening')
       }
@@ -875,7 +901,7 @@ export class VoiceEngine {
 
   stopSpeaking() {
     this.speaker.stop()
-    if (this.phase === 'speaking') this.setPhase('listening')
+    if (this.phase === 'speaking') this.setPhase(this.suspended ? 'paused' : 'listening')
   }
 
   resumeSpeaking() {

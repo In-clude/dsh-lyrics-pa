@@ -139,3 +139,43 @@ test('a failed online reading is posted once and falls back to the system voice'
   assert.equal(engine.snapshot().engines.tts, 'system')
   assert.equal(engine.snapshot().notice, '')
 })
+
+test('a hidden page keeps the speech queue playing instead of pausing it', async () => {
+  const { engine } = harness()
+  engine.startMicrophone = async () => {}
+  engine.stopMicrophone = async () => {}
+  engine.setPhase('speaking')
+  engine.speaker.busy = true
+  await engine.suspend()
+  assert.equal(engine.speaker.paused, false)
+  assert.equal(engine.snapshot().phase, 'speaking')
+  // The queue drained while the page stayed hidden: wait for the page instead of
+  // restarting a microphone nobody is talking into.
+  engine.speaker.busy = false
+  engine.onSpeakerActive(false)
+  assert.equal(engine.snapshot().phase, 'paused')
+})
+
+test('a reply that arrives while the page is hidden is still spoken', async () => {
+  const { engine, spoken } = harness()
+  engine.stopMicrophone = async () => {}
+  await engine.suspend()
+  engine.onChat({ partial: undefined, nodes: [user(1), assistant(1, '我读给你听。')] })
+  assert.deepEqual(spoken, ['我读给你听。'])
+})
+
+test('coming back to the page restarts capture and leaves playback alone', async () => {
+  const { engine, spoken } = harness()
+  const started = []
+  engine.startMicrophone = async () => { started.push(true) }
+  engine.stopMicrophone = async () => {}
+  engine.submit('第一句')
+  engine.onChat({ partial: undefined, nodes: [user(1), assistant(1, '第一句回答。')] })
+  await engine.suspend()
+  engine.speaker.busy = true
+  await engine.resume()
+  assert.equal(started.length, 1)
+  assert.equal(engine.speaker.paused, false)
+  assert.equal(engine.snapshot().phase, 'speaking')
+  assert.deepEqual(spoken, ['第一句回答。'])
+})
