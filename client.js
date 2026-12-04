@@ -181,7 +181,7 @@ window.__ModuleLoader__.load({
           'settings.firstText': '首字',
           'settings.firstAudio': '首声',
           'settings.billing': '在线语音会把音频/文本发给 DeepSeek 并按量计费（价格以官方文档为准）。本地引擎不出本机。',
-          'settings.note': '语音模式会让模型用简短口语回答，并把长任务交给后台执行。',
+          'settings.note': '语音模式会让模型用简短口语回答（不超过 100 个中文字符），并把长任务交给后台执行。',
           'settings.selftestCost': '自检会真实调用一次 TTS 与 ASR，产生极少量费用。',
           'settings.lang.auto': '自动',
           'settings.lang.zh': '中文',
@@ -280,7 +280,7 @@ window.__ModuleLoader__.load({
           'settings.firstText': 'first text',
           'settings.firstAudio': 'first audio',
           'settings.billing': 'Online speech sends audio/text to DeepSeek and is billed by usage (see the official pricing). Local engines stay on this machine.',
-          'settings.note': 'Voice mode asks the model for short spoken answers and hands long tasks to the background.',
+          'settings.note': 'Voice mode asks the model for short spoken answers (at most 100 Chinese characters) and hands long tasks to the background.',
           'settings.selftestCost': 'The self-test performs one real TTS and ASR call and costs a tiny amount.',
           'settings.lang.auto': 'Auto',
           'settings.lang.zh': 'Chinese',
@@ -1495,7 +1495,7 @@ window.__ModuleLoader__.load({
       const MODE_KEY = 'dsh.lyrics.mode.'
       const MAX_SPOKEN_CHARS = 1500
       const HINT_MS = 4000
-      const VOICE_FALLBACK = '（语音模式：请用简短口语回答，通常 1–3 句。）'
+      const VOICE_FALLBACK = '（语音模式：请用简短口语回答，不超过 100 个中文字符。）'
 
       /**
        * One Session's voice loop: capture, recognition, the speech gate, barge-in.

@@ -31,7 +31,7 @@ import { Speaker } from './speaker.js'
 const MODE_KEY = 'dsh.lyrics.mode.'
 const MAX_SPOKEN_CHARS = 1500
 const HINT_MS = 4000
-const VOICE_FALLBACK = '（语音模式：请用简短口语回答，通常 1–3 句。）'
+const VOICE_FALLBACK = '（语音模式：请用简短口语回答，不超过 100 个中文字符。）'
 
 /**
  * One Session's voice loop: capture, recognition, the speech gate, barge-in.
