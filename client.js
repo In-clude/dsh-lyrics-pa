@@ -17,7 +17,7 @@
  * Edit the sources under client/, then run `node scripts/build-client.mjs`.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-lyrics',
+  id: 'dsh-lyrics-pa',
   factory(require) {
     const modules = new Map()
     const cache = new Map()

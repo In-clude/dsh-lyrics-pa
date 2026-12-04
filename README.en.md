@@ -4,6 +4,14 @@
 
 A voice companion that feels like talking to a person. Turn it on once and it keeps listening: it answers as soon as you finish speaking, replies briefly and conversationally (at most 100 Chinese characters), and you can interrupt it at any time. Multi-step tasks you hand over go to background subagents while the foreground keeps talking with you.
 
+## Install
+
+```bash
+dsh plugin add dsh-lyrics-pa
+```
+
+Built for DSH `0.2.2-rc.5`; after installing, click the **Voice** waveform dot below the composer.
+
 ## Usage
 
 1. There are two entry points: click the waveform dot labeled **Voice** below the composer; before you send your first message, the new-session screen also has a **Voice** button at the right end of the workspace picker row. Clicking it lets you start talking immediately — the first utterance becomes the session's first message, and voice mode stays on into the conversation that follows (the first use asks for microphone permission).

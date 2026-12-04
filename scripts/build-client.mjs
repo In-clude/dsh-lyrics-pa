@@ -25,7 +25,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SOURCE_DIR = join(ROOT, 'client')
 const ENTRY = join(SOURCE_DIR, 'index.js')
 const OUTPUT = join(ROOT, 'client.js')
-const PACKAGE_ID = '@local/dsh-lyrics'
+const PACKAGE_ID = 'dsh-lyrics-pa'
 /** Bare specifiers the module table may serve; everything else must be relative. */
 const MODULE_TABLE = new Set(['react'])
 

@@ -17,7 +17,7 @@
  * type-only and is erased by the build, so a linked profile plugin loads
  * without the DSH installation's node_modules on its resolution path.
  *
- * @module @local/dsh-lyrics
+ * @module dsh-lyrics-pa
  */
 export const name = 'dsh-lyrics';
 /** The prompt section is this plugin's only required service; everything else is optional. */
@@ -627,7 +627,7 @@ export function apply(ctx, config) {
     ctx.inject(['commands'], (scope) => {
         const commands = scope.commands;
         commands.register({
-            definitionId: '@local/dsh-lyrics',
+            definitionId: 'dsh-lyrics-pa',
             name: 'voice',
             description: '开启或关闭 Lyrics 语音对话模式',
             input: { hint: '[on|off|status]' },

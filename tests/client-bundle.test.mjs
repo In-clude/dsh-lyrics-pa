@@ -46,7 +46,7 @@ const fakeRequire = (name) => {
 test('build emits one module-loader script with no ESM syntax left', () => {
   assert.ok(result.modules >= 10, `modules: ${result.modules}`)
   assert.match(source, /^\/\*\*\n \* dsh-lyrics — browser half \(GENERATED/)
-  assert.equal(registration.id, '@local/dsh-lyrics')
+  assert.equal(registration.id, 'dsh-lyrics-pa')
   assert.doesNotMatch(source, /^\s*(?:import|export)\s/m)
 })
 
