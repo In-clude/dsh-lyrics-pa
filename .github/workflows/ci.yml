@@ -1,0 +1,46 @@
+name: CI
+
+# Build both halves and run the test suite (which includes the two TypeScript
+# gates) on every push to main and every pull request. The diff step keeps the
+# committed artifacts in sync with their sources: index.js and client.js are
+# generated, so a source edit without a rebuild fails here.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Build and test (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dev dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build both halves
+        run: npm run build
+
+      - name: Committed artifacts match their sources
+        run: git diff --exit-code -- index.js client.js
+
+      - name: Test (type gates included)
+        run: npm test
+
+      - name: Node syntax
+        run: npm run check
