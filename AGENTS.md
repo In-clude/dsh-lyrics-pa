@@ -58,6 +58,14 @@ node node_modules/typescript/bin/tsc -p tsconfig.host.json --noEmit     # 类型
 - 宿主源码（`host/index.ts`）改动后：`npm run build:host` 生成 `index.js`；DSH 会重启该 Loader 行，必要时重启 DSH。
 - 验证宿主行与客户端插槽：`cordis_inspect_query`（host `Config.listConfigs`、client `Slots.listSubTree`，根 `conversation.composer.dock` / `conversation.hero.options` / `settings.section`）。
 
+## 发布
+
+1. 改 `package.json` 的 `version`（`package-lock.json` 同步），提交到 `main`。
+2. 打 tag 并推送：`git tag vX.Y.Z && git push origin vX.Y.Z`。`Publish` workflow 会构建、跑测试、`npm pack`，然后执行 `npm stage publish`——这一步只把包放进 npm 待审区，npm 上的公开版本不会变。
+3. 本地审核（需要 npm 2FA）：`npm stage list dsh-lyrics-pa` 取 stage-id，`npm stage approve <stage-id>` 正式发布；不通过就 `npm stage reject <stage-id>`。
+4. 审批后核对 `registry.npmjs.org/dsh-lyrics-pa` 的 `latest` 和 tarball；国内镜像可执行 `curl -X PUT https://registry.npmmirror.com/dsh-lyrics-pa/sync` 触发同步。
+5. workflow 需要仓库 secret `NPM_TOKEN`（npm automation/granular token，publish 权限）。staged publish 在 CI 里不需要 2FA，审批那一步才需要；不要在 workflow 里自动 approve。
+
 ## 改动流程
 
 1. 先读相关源文件，再做最小改动；大范围重写前先说明。

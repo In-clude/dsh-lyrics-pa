@@ -1,0 +1,109 @@
+name: Publish
+
+# Stage a release on npm from a version tag. CI builds, tests, packs, and runs
+# `npm stage publish`; nothing becomes installable until a maintainer approves
+# the stage locally with 2FA:
+#
+#   npm stage list dsh-lyrics-pa
+#   npm stage approve <stage-id>
+#
+# Staged publishing (npm CLI >= 11.15) defers the 2FA check, so CI only needs a
+# token with publish permission. Create the repository secret `NPM_TOKEN` from
+# an npm automation/granular token. The workflow never approves by itself.
+#
+# Release flow:
+#   1. bump `version` in package.json (and package-lock.json), commit to main
+#   2. git tag vX.Y.Z && git push origin vX.Y.Z
+#   3. review the staged version and approve it (or reject it) locally
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    name: Build, test, and stage on npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      - name: Use an npm with staged publishing
+        run: npm install --global npm@11.20.0
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "v$version" = "${GITHUB_REF_NAME}"
+
+      - name: Refuse to stage an already-published version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if npm view "dsh-lyrics-pa@$version" version >/dev/null 2>&1; then
+            echo "::error::dsh-lyrics-pa@$version is already published; bump the version first."
+            exit 1
+          fi
+
+      - name: Build both halves
+        run: npm run build
+
+      - name: Committed artifacts match their sources
+        run: git diff --exit-code -- index.js client.js
+
+      - name: Test (type gates included)
+        run: npm test
+
+      - name: Node syntax
+        run: npm run check
+
+      - name: Pack the tarball under review
+        run: |
+          mkdir -p dist
+          npm pack --pack-destination dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: dist/*.tgz
+          if-no-files-found: error
+
+      - name: Stage the package (no version goes live yet)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm stage publish --provenance
+
+      - name: Approval instructions
+        if: success()
+        run: |
+          {
+            echo "### Staged on npm — awaiting maintainer approval"
+            echo ""
+            echo "Nothing is public until a maintainer approves the stage locally with 2FA:"
+            echo ""
+            echo '```bash'
+            echo "npm stage list dsh-lyrics-pa"
+            echo "npm stage approve <stage-id>"
+            echo '```'
+            echo ""
+            echo "The tarball under review is attached to this run as \`npm-tarball\`."
+          } >> "$GITHUB_STEP_SUMMARY"
