@@ -46,7 +46,9 @@ function moduleIdOf(file) {
  */
 function readModule(file) {
   const id = moduleIdOf(file)
-  const text = readFileSync(file, 'utf8')
+  // A Windows checkout with core.autocrlf writes CRLF; normalize so the
+  // line-based parser and the emitted artifact are identical on every platform.
+  const text = readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
   const lines = text.split('\n')
   const imports = []
   const exports = []
