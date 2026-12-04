@@ -7,9 +7,15 @@ name: Publish
 #   npm stage list dsh-lyrics-pa
 #   npm stage approve <stage-id>
 #
-# Staged publishing (npm CLI >= 11.15) defers the 2FA check, so CI only needs a
-# token with publish permission. Create the repository secret `NPM_TOKEN` from
-# an npm automation/granular token. The workflow never approves by itself.
+# Staged publishing (npm CLI >= 11.15) defers the 2FA check, so CI can stage
+# without one. Authentication uses npm trusted publishing (GitHub OIDC): no
+# long-lived NPM_TOKEN. One-time setup, run with the maintainer's 2FA:
+#
+#   npm trust github dsh-lyrics-pa --file publish.yml \
+#     --repo In-clude/dsh-lyrics-pa --allow-stage-publish -y
+#
+# The trusted publisher is limited to `npm stage publish`; direct
+# `npm publish` stays blocked, and the workflow never approves by itself.
 #
 # Release flow:
 #   1. bump `version` in package.json (and package-lock.json), commit to main
@@ -88,8 +94,6 @@ jobs:
           if-no-files-found: error
 
       - name: Stage the package (no version goes live yet)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm stage publish --provenance
 
       - name: Approval instructions
