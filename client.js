@@ -3766,6 +3766,8 @@ window.__ModuleLoader__.load({
           this.run = 0
           this.inflight = /** @type {Map<SpeakerItem, boolean>} */ (new Map())
           this.stopped = false
+          /** Whether the queue has announced that it owns the floor. */
+          this.emitting = false
         }
 
         /** @param {'deepseek' | 'system'} engine */
@@ -3776,6 +3778,19 @@ window.__ModuleLoader__.load({
         }
 
         get active() { return this.busy }
+
+        /**
+         * Announce one start/stop transition of the queue's turn holding the floor.
+         * Called exactly once per transition, so the engine's phase follows natural
+         * completion as well as explicit stops.
+         * @param {boolean} active
+         * @returns {void}
+         */
+        setActive(active) {
+          if (this.emitting === active) return
+          this.emitting = active
+          this.onActive?.(active)
+        }
 
         /** @param {string} text */
         enqueue(text) {
@@ -3788,7 +3803,12 @@ window.__ModuleLoader__.load({
         pump() {
           if (this.paused || this.busy || this.stopped) return
           const item = this.items.shift()
-          if (item === undefined) return
+          if (item === undefined) {
+            // The last sentence finished: hand the floor back so the engine leaves
+            // its speaking phase instead of staying "说话中" forever.
+            this.setActive(false)
+            return
+          }
           if (this.engine === 'deepseek') void this.pumpDeepSeek(item)
           else void this.pumpSystem(item)
         }
@@ -3797,7 +3817,7 @@ window.__ModuleLoader__.load({
         async pumpDeepSeek(item) {
           const run = this.run
           this.busy = true
-          this.onActive?.(true)
+          this.setActive(true)
           try {
             let url = item.url
             if (url === undefined) {
@@ -3854,7 +3874,7 @@ window.__ModuleLoader__.load({
         async pumpSystem(item) {
           const run = this.run
           this.busy = true
-          this.onActive?.(true)
+          this.setActive(true)
           const settings = this.getSettings()
           try {
             await new Promise((/** @type {(value?: any) => void} */ resolve) => {
@@ -3933,7 +3953,7 @@ window.__ModuleLoader__.load({
             try { speechSynthesis.cancel() } catch (_unavailable) { /* noop */ }
           }
           this.utterance = undefined
-          this.onActive?.(false)
+          this.setActive(false)
         }
 
         cleanupAudio() {

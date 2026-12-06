@@ -156,6 +156,14 @@ test('a hidden page keeps the speech queue playing instead of pausing it', async
   assert.equal(engine.snapshot().phase, 'paused')
 })
 
+test('the engine leaves speaking when the speech queue drains', () => {
+  const { engine } = harness()
+  engine.setPhase('speaking')
+  engine.onSpeakerActive(false)
+  assert.equal(engine.snapshot().phase, 'listening')
+  assert.equal(engine.snapshot().speaking, false)
+})
+
 test('details after the --- separator are shown but never spoken', () => {
   const { engine, spoken } = harness()
   engine.submit('查一下价格')
