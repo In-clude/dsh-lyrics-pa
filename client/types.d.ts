@@ -25,6 +25,22 @@ export type Phase =
   | 'idle'
   | 'error'
 
+/** One face of the animated orb; the four canonical voice states. */
+export type OrbState = 'idle' | 'listening' | 'thinking' | 'speaking'
+
+/** The orb's activity tone: live, dormant while voice mode is off, or alert. */
+export type OrbMood = 'live' | 'dormant' | 'alert'
+
+/** Constructor input for `OrbRenderer`; every field is optional. */
+export interface OrbOptions {
+  size?: number
+  state?: OrbState
+  mood?: OrbMood
+  level?: number
+  /** Synthesize the level instead of reading it from the microphone. */
+  demo?: boolean
+}
+
 /** One concrete engine, or `none` when nothing can serve the request. */
 export type EngineKind = 'deepseek' | 'sensevoice' | 'system' | 'none'
 

@@ -13,7 +13,7 @@ DSH 安装版本：`0.2.2-rc.5`（`connection.fetch`、`settings.section`、`rem
 | 路径 | 职责 |
 |---|---|
 | `host/index.ts` | 宿主半源码（TypeScript）：`/voice` 命令、`voice:policy` 提示词 section、DeepSeek 凭据/路由探测、`/api/lyrics/{status,asr,tts,selftest}` 路由 |
-| `client/` | 浏览器半源码：`dict` `format` `settings` `audio` `speaker` `engine` `store` `registry` `ui` `actions` `index` 十一个 ESM 模块 |
+| `client/` | 浏览器半源码：`dict` `format` `settings` `audio` `speaker` `engine` `store` `registry` `orb` `orbview` `ui` `actions` `index` 十三个 ESM 模块 |
 | `types/api.d.ts` | `/api/lyrics` 契约：`EngineStatus`、`AsrResult`、`SelfTestResult`、`ApiErrorBody`、`TtsRequest`，宿主与浏览器半共用这一份 |
 | `tsconfig.json`、`tsconfig.host.json` | 两套门禁：客户端 `checkJs`（`client/` + `types/`）与宿主 `tsc` 构建配置（`host/*.ts`，`--noEmit` 即类型检查） |
 | `scripts/build-client.mjs`、`scripts/stamp-host.mjs` | 零依赖构建：前者把 `client/*.js` 合成 `client.js`，后者把 tsc 产出的 `dist/index.js` 发布成根 `index.js` 并加生成头 |
@@ -29,12 +29,13 @@ DSH 安装版本：`0.2.2-rc.5`（`connection.fetch`、`settings.section`、`rem
 
 1. **宿主产物 `index.js` 不引入任何运行时依赖**：它由 `host/index.ts` 编译而来，`index.ts` 里唯一的 import 是 `import type`（会被擦除）；运行时只用 Node 全局 `fetch` / `FormData` / `Blob` / `AbortSignal`。这是为了让 `link:` 安装的插件不依赖安装目录的 `node_modules` 解析。
 2. **浏览器半源码在 `client/` 多文件，产物 `client.js` 必须单文件**：宿主把 `exports["./client"]` 当文本原样下发，所以只有 `scripts/build-client.mjs` 能产出它；改源码后必须重建，不要手改产物。客户端只通过模块表 `require('react')`；不要 import 任何 DSH Client 包（`verification.md` 明确要求）。不使用 JSX，构建脚本只认相对 import、`react` 入口与 `export function/class/const`。
-3. **不手工改 profile**（`package.json` / `cordis.patch.yml`）；安装/更新用 `plugin_manager` 的 `install_bundle`（target 为项目绝对目录）。
-4. **设置只放在系统设置页**：`settings.section` 的 `id: lyrics`、`label: 'Lyrics'`；输入框旁的 Presence 只做开关/状态/停止/继续朗读，不要重新加设置面板。
-5. **不要另造 TTS/ASR 服务层**：DeepSeek 走宿主 `connection.fetch` 路由，本地识别走 `ctx.remote.speech`，系统语音走 `speechSynthesis`。
-6. **不把密钥带到浏览器**：`DEEPSEEK_API_KEY` 只在宿主解析；日志、错误、提交信息里都不要出现 token。
-7. **样式只用主题 token**（`--dsw-alias-*`），无 emoji，动效遵守 `prefers-reduced-motion`；固定浮层需 portal 到 `document.body`，但本项目不新增浮层。
-8. 语音文案保持 1–3 句、口语化；不要在朗读文本里放代码块、表格、长列表。
+3. **视觉形象是 Canvas 2D 自绘，不引入图片/字体/绘制库**：外观在 `client/orb.js`，React 挂载在 `client/orbview.js`；四种面孔（闲置/倾听/思考/说话）由 `orbStateOf` 从引擎 phase 映射，不要另建状态源。动画必须在 `prefers-reduced-motion` 下退化为静帧，页面隐藏时停帧；画布尺寸按 `size` 设定，不允许写死像素。
+4. **不手工改 profile**（`package.json` / `cordis.patch.yml`）；安装/更新用 `plugin_manager` 的 `install_bundle`（target 为项目绝对目录）。
+5. **设置只放在系统设置页**：`settings.section` 的 `id: lyrics`、`label: 'Lyrics'`；输入框旁的 Presence 只做开关/状态/停止/继续朗读，不要重新加设置面板。
+6. **不要另造 TTS/ASR 服务层**：DeepSeek 走宿主 `connection.fetch` 路由，本地识别走 `ctx.remote.speech`，系统语音走 `speechSynthesis`。
+7. **不把密钥带到浏览器**：`DEEPSEEK_API_KEY` 只在宿主解析；日志、错误、提交信息里都不要出现 token。
+8. **样式只用主题 token**（`--dsw-alias-*`），无 emoji，动效遵守 `prefers-reduced-motion`；固定浮层需 portal 到 `document.body`，但本项目不新增浮层。orb 画布里的蓝宝石/金环配色属于形象本身，容器、文字与控件仍只用 token。
+9. 语音文案保持 1–3 句、口语化；不要在朗读文本里放代码块、表格、长列表。
 
 ## 常用命令
 

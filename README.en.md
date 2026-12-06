@@ -10,11 +10,11 @@ A voice companion that feels like talking to a person. Turn it on once and it ke
 dsh plugin add dsh-lyrics-pa
 ```
 
-Built for DSH `0.2.2-rc.5`; after installing, click the **Voice** waveform dot below the composer.
+Built for DSH `0.2.2-rc.5`; after installing, click the **Voice** sapphire orb below the composer.
 
 ## Usage
 
-1. There are two entry points: click the waveform dot labeled **Voice** below the composer; before you send your first message, the new-session screen also has a **Voice** button at the right end of the workspace picker row. Clicking it lets you start talking immediately — the first utterance becomes the session's first message, and voice mode stays on into the conversation that follows (the first use asks for microphone permission).
+1. There are two entry points: click the sapphire orb labeled **Voice** below the composer; before you send your first message, the new-session screen also has a **Voice** button at the right end of the workspace picker row. Clicking it lets you start talking immediately — the first utterance becomes the session's first message, and voice mode stays on into the conversation that follows (the first use asks for microphone permission). The orb has four faces — idle, listening, thinking, and speaking — and follows the voice loop automatically.
 2. Turning it on runs `/voice on` once: the current session enters voice mode, and the system prompt asks for a brief spoken answer **before the separator** (at most 100 Chinese characters; it is read aloud). When a reply needs detail, put `---` on a line of its own: **everything after `---` is shown in the conversation only and is never read aloud**. Long-running work goes to the background.
 3. Just talk. A pause of about 0.7 seconds submits automatically; the reply is read aloud as it is generated (DeepSeek TTS by default), and listening resumes when it finishes. Switching to another page or tab does not interrupt playback: a hidden page pauses only the microphone, the reply that is playing finishes, and listening resumes when you come back.
 4. Speaking interrupts playback: it stops to listen. If you only say "mm"/"okay" or it does not catch the words, it resumes and finishes what it was saying.
@@ -37,6 +37,7 @@ Built for DSH `0.2.2-rc.5`; after installing, click the **Voice** waveform dot b
 All options live in **Sidebar → Settings → Lyrics** (the section with the waveform icon). The voice entries below the composer and on the new-session screen only toggle and report status; they do not open a settings panel. The page contains:
 
 - Speech recognition / speech synthesis engines, the DeepSeek voice (Stella / Tide), the system voice and speaking rate (system voice only)
+- **Orb preview**: pick idle, listening, thinking, or speaking by hand; the live orb follows the voice loop on its own
 - Local recognition language (SenseVoice only), reading style (speak while generating / read only the final reply)
 - Whether interruptions are allowed and how sensitive they are, and whether listening resumes after a reply
 - **Voice prompt**: the instructions voice mode inserts into the system prompt are editable; **Save prompt** applies them from the next turn, and **Restore default** returns to the built-in version
@@ -63,12 +64,13 @@ Changes take effect immediately and are stored on this machine (`localStorage`);
 - Whether background work really runs in parallel depends on whether `subagent` / `subagent_fork` are visible in the current preset (this machine defaults to `maxDepth=1` and at most 8 concurrent subagents).
 - Voice mode is a soft prompt constraint, not a strict character limit. Reading aloud uses only the part before a standalone `---` line; details after the separator never reach TTS. The `/voice` command lines (including fault notices) stay in the conversation but never enter the model context.
 - The voice icon shows only one status line: transient hints such as "Noted" or "Didn't catch that" fade in over the "Voice / Lyrics" label and restore it after a few seconds, so they never take a line of their own. Only when the command channel is unavailable (for example after a disconnect) do fault notices fall back to the space under the icon.
+- The orb honors `prefers-reduced-motion`: with reduced motion enabled, it holds a still frame of the current face instead of breathing and flowing.
 - A hidden page pauses only the microphone: playback continues after you switch away, but interruptions are unavailable during that time, and listening resumes automatically when you return.
 - Opening voice mode in several tabs at once makes them cancel each other's mode; use it in one tab only.
 
 ## Development
 
-Sources and artifacts are kept apart on both sides: the host source is `host/index.ts`, and the client sources live in `client/` (split by responsibility into eleven modules: dict / format / settings / audio / speaker / engine / store / registry / ui / actions / index). The root `index.js` and `client.js` are both **generated** — do not edit them by hand:
+Sources and artifacts are kept apart on both sides: the host source is `host/index.ts`, and the client sources live in `client/` (split by responsibility into thirteen modules: dict / format / settings / audio / speaker / engine / store / registry / orb / orbview / ui / actions / index). The root `index.js` and `client.js` are both **generated** — do not edit them by hand:
 
 ```bash
 npm run build:host              # host/index.ts → index.js (tsc + stamp)

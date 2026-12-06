@@ -12,6 +12,8 @@ import { normalizeSettings } from './settings.js'
 import { VoiceEngine } from './engine.js'
 import { engineRegistry } from './registry.js'
 import { useStore } from './store.js'
+import { orbStateOf, ORB_STATES } from './orb.js'
+import { VoiceOrb } from './orbview.js'
 
 /** @typedef {import('./types.js').EngineActions} EngineActions */
 /** @typedef {import('./types.js').EngineStatus} EngineStatus */
@@ -80,21 +82,15 @@ export function initialSnapshot() {
 const STYLE = `
   .lyrics-root { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
   .lyrics-bar { display: flex; align-items: center; gap: 8px; min-height: 26px; }
-  .lyrics-orb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: 50%; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-brand-primary); cursor: pointer; transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease; }
-  .lyrics-orb:hover { border-color: var(--dsw-alias-border-l2); }
-  .lyrics-orb[data-active="true"] { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); }
-  .lyrics-orb[data-phase="speaking"] { animation: lyrics-breathe 2.6s ease-in-out infinite; }
-  .lyrics-orb[data-phase="requesting"], .lyrics-orb[data-phase="arming"], .lyrics-orb[data-phase="transcribing"] { animation: lyrics-pulse 1.4s ease-in-out infinite; }
-  .lyrics-wave { display: inline-flex; align-items: center; gap: 2px; height: 12px; }
-  .lyrics-wave span { display: block; width: 2px; border-radius: 1px; background: currentColor; opacity: .7; transition: height 120ms linear; }
-  .lyrics-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); }
+  .lyrics-orb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; transition: background-color 180ms ease, box-shadow 180ms ease; }
+  .lyrics-orb:hover { background: var(--dsw-alias-bg-layer-2); }
+  .lyrics-orb[data-active="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+  .lyrics-orb-canvas { display: block; width: 100%; height: 100%; }
   .lyrics-status { color: var(--dsw-alias-label-primary); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .lyrics-status[data-hint="true"] { color: var(--dsw-alias-label-secondary); }
   .lyrics-swap { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; transition: opacity 170ms ease, transform 170ms ease; }
   .lyrics-swap[data-visible="false"] { opacity: 0; transform: translateY(2px); }
   .lyrics-meta { color: var(--dsw-alias-label-secondary); opacity: .8; white-space: nowrap; }
-  .lyrics-level { width: 54px; height: 3px; border-radius: 2px; overflow: hidden; background: var(--dsw-alias-border-l1); }
-  .lyrics-level i { display: block; height: 100%; background: var(--dsw-alias-brand-primary); transform-origin: left center; transition: transform 120ms linear; }
   .lyrics-spacer { flex: 1; }
   .lyrics-action { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; min-width: 28px; min-height: 28px; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
   .lyrics-action-text { min-width: 0; width: auto; }
@@ -120,16 +116,15 @@ const STYLE = `
   .lyrics-hero-button { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 180ms ease, color 180ms ease; }
   .lyrics-hero-button:hover { background: var(--dsw-alias-bg-layer-2); }
   .lyrics-hero-button[data-active="true"] { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); }
-  .lyrics-hero-icon { display: inline-flex; flex: none; }
-  .lyrics-hero-button[data-active="true"] .lyrics-hero-icon { animation: lyrics-breathe 2.6s ease-in-out infinite; }
-  .lyrics-hero-button[data-phase="requesting"] .lyrics-hero-icon, .lyrics-hero-button[data-phase="arming"] .lyrics-hero-icon, .lyrics-hero-button[data-phase="transcribing"] .lyrics-hero-icon { animation: lyrics-pulse 1.4s ease-in-out infinite; }
+  .lyrics-hero-icon { display: inline-flex; flex: none; width: 22px; height: 22px; }
   .lyrics-hero-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .lyrics-hero-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); animation: lyrics-pulse 1.4s ease-in-out infinite; }
   .lyrics-hero-error { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-state-error-primary); font-size: 12px; }
-  @keyframes lyrics-breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.9); opacity: .65; } }
-  @keyframes lyrics-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+  .lyrics-orb-stage { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+  .lyrics-orb-stage-art { flex: none; width: 116px; height: 116px; }
+  .lyrics-orb-stage-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--dsw-alias-label-primary); }
+  .lyrics-orb-states { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lyrics-orb-state[data-active="true"] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
   @media (prefers-reduced-motion: reduce) {
-    .lyrics-orb, .lyrics-orb[data-phase], .lyrics-hero-button[data-phase] .lyrics-hero-icon, .lyrics-hero-dot { animation: none; }
     .lyrics-swap { transition: none; }
   }
 `
@@ -253,20 +248,6 @@ function toggleVoice(engineRef, snap) {
   void engine.disable()
 }
 
-/** The desktop microphone glyph of the start-screen chip. */
-const MIC_ICON = h('svg', {
-  viewBox: '0 0 24 24',
-  width: 16,
-  height: 16,
-  fill: 'none',
-  stroke: 'currentColor',
-  strokeWidth: 1.8,
-  'aria-hidden': 'true',
-},
-h('rect', { x: 9, y: 3.5, width: 6, height: 10, rx: 3 }),
-h('path', { d: 'M5.5 11.5a6.5 6.5 0 0 0 13 0', strokeLinecap: 'round' }),
-h('path', { d: 'M12 18v3', strokeLinecap: 'round' }))
-
 /**
  * The start-screen chip: the same voice loop as the docked presence, compact
  * enough to share the New Session row with the workspace and preset chips.
@@ -289,6 +270,8 @@ export function LyricsHeroButton(props) {
   const phase = snap.phase
   const label = active ? translate('phase.' + phase) : translate('open')
   const title = !active ? translate('startLabel') : (phase === 'idle' ? translate('continue') : translate('close'))
+  const orbState = orbStateOf(phase, running)
+  const mood = !active ? 'dormant' : (phase === 'error' || snap.error !== '' ? 'alert' : 'live')
 
   return h('div', { className: 'lyrics-hero' },
     h('button', {
@@ -301,10 +284,9 @@ export function LyricsHeroButton(props) {
       title,
       onClick: () => toggleVoice(engineRef, snap),
     },
-    h('span', { className: 'lyrics-hero-icon' }, MIC_ICON),
+    h('span', { className: 'lyrics-hero-icon' }, h(VoiceOrb, { size: 22, state: orbState, mood, level: snap.level })),
     h('span', { className: 'lyrics-hero-label' }, label),
     ),
-    active ? h('span', { className: 'lyrics-hero-dot', 'aria-hidden': 'true' }) : null,
     snap.error !== '' ? h('span', { className: 'lyrics-hero-error', role: 'alert', title: snap.error }, snap.error) : null,
   )
 }
@@ -382,6 +364,8 @@ export function LyricsPresence(props) {
   const phaseLabel = translate('phase.' + phase)
   const badge = running ? (pending > 0 ? translate('badge.queued') : translate('badge.thinking')) : ''
   const orbLabel = !active ? translate('startLabel') : (phase === 'idle' ? translate('continue') : translate('close'))
+  const orbState = orbStateOf(phase, running)
+  const mood = !active ? 'dormant' : (phase === 'error' || snap.error !== '' ? 'alert' : 'live')
 
   const toggle = () => {
     const engine = engineRef.current
@@ -402,17 +386,12 @@ export function LyricsPresence(props) {
         'aria-label': orbLabel,
         title: orbLabel,
         onClick: toggle,
-      }, h('span', { className: 'lyrics-wave' },
-        h('span', { style: { height: 4 + Math.round(snap.level * 8) } }),
-        h('span', { style: { height: 8 + Math.round(snap.level * 4) } }),
-        h('span', { style: { height: 5 + Math.round(snap.level * 6) } }),
-      )),
+      }, h(VoiceOrb, { size: 28, state: orbState, mood, level: snap.level })),
       h(LyricsStatus, {
         label: active ? phaseLabel : translate('open'),
         tagline: active ? '' : translate('tagline'),
         hint: snap.notice,
       }),
-      active ? h('span', { className: 'lyrics-level', 'aria-hidden': 'true' }, h('i', { style: { transform: `scaleX(${snap.level})` } })) : null,
       badge !== '' ? h('span', { className: 'lyrics-meta' }, badge) : null,
       h('span', { className: 'lyrics-spacer' }),
       snap.speaking ? h('button', {
@@ -461,6 +440,31 @@ export function LyricsSectionIcon(props) {
   },
   h('circle', { cx: 12, cy: 12, r: 9, opacity: 0.5 }),
   h('path', { d: 'M8.4 13.4v-2.8M12 15.2V8.8M15.6 13.4v-2.8', strokeLinecap: 'round' }))
+}
+
+/**
+ * The settings-page orb stage: one live orb plus a chip per face, so the look
+ * can be judged without starting the microphone or a turn.
+ * @param {{ translate: TranslateFn }} props
+ * @returns {any}
+ */
+function OrbPreview(props) {
+  const translate = props.translate
+  const [state, setState] = React.useState('idle')
+  return h('div', { className: 'lyrics-orb-stage' },
+    h('span', { className: 'lyrics-orb-stage-art' }, h(VoiceOrb, { size: 116, state, mood: 'live', demo: true })),
+    h('span', { className: 'lyrics-orb-stage-copy' },
+      h('strong', null, translate('settings.orb')),
+      h('span', { className: 'lyrics-meta' }, translate('settings.orbHint')),
+      h('span', { className: 'lyrics-orb-states' }, ORB_STATES.map(option => h('button', {
+        key: option,
+        type: 'button',
+        className: 'lyrics-button lyrics-orb-state',
+        'data-active': String(state === option),
+        onClick: () => setState(option),
+      }, translate('orb.' + option)))),
+    ),
+  )
 }
 
 /**
@@ -543,6 +547,7 @@ export function LyricsSettings(props) {
       h('strong', null, translate('settings.title')),
       h('span', { className: 'lyrics-meta' }, onlineState + ' · ' + localState),
     ),
+    h(OrbPreview, { translate }),
     h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.asr')),
       h('select', {
         value: settings.asrEngine,

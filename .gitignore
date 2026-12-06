@@ -7,5 +7,7 @@ dist/
 *.key
 PLAN.md
 *.log
+# Local visual checks of the orb (screenshots for review, not shipped).
+preview/
 .DS_Store
 Thumbs.db
