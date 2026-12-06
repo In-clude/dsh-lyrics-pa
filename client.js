@@ -1749,6 +1749,7 @@ window.__ModuleLoader__.load({
           try { this.abort.abort() } catch (_unavailable) { /* noop */ }
           this.speaker.stop()
           await this.stopMicrophone()
+          this.vad.reset(this.threshold())
           this.clearModeMarker()
           this.spoken.clear()
           this.truncated.clear()
@@ -1772,6 +1773,7 @@ window.__ModuleLoader__.load({
           this.setPhase('error')
           void this.surface(message)
           void this.stopMicrophone()
+          this.vad.reset(this.threshold())
           if (this.modeArmed) void this.actions.setVoiceMode(this.sessionId, false)
           this.modeArmed = false
           this.clearModeMarker()
@@ -2010,6 +2012,10 @@ window.__ModuleLoader__.load({
         async finishUtterance() {
           const chunks = this.utterance
           this.utterance = []
+          // The VAD stays "active" past the end event that brought us here. Hand it
+          // back to idle now, or the next listening frames can never report a new
+          // start and the second utterance is silently dropped.
+          this.vad.reset(this.threshold())
           const generation = this.generation
           const wasPaused = this.speaker.paused
           this.setPhase('transcribing')

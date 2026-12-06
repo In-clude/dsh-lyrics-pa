@@ -164,6 +164,32 @@ test('the engine leaves speaking when the speech queue drains', () => {
   assert.equal(engine.snapshot().speaking, false)
 })
 
+test('a second utterance starts after the first one ends', async () => {
+  const { engine } = harness()
+  engine.engines = { asr: 'sensevoice', tts: 'system' }
+  engine.actions.transcribeLocal = async () => ({ text: '' })
+  engine.needsCalibration = false
+  engine.noiseFloorValue = 0.008
+  engine.setPhase('listening')
+  engine.vad.reset(engine.threshold())
+
+  const loud = new Float32Array(1024).fill(0.2)
+  const silence = new Float32Array(1024)
+  engine.onFrame(loud, 16000)
+  engine.onFrame(loud, 16000)
+  assert.equal(engine.snapshot().phase, 'speech')
+
+  // 12 x 64 ms of silence crosses the VAD end threshold.
+  for (let index = 0; index < 12; index += 1) engine.onFrame(silence, 16000)
+  await tick()
+  await tick()
+  assert.equal(engine.snapshot().phase, 'listening')
+
+  engine.onFrame(loud, 16000)
+  engine.onFrame(loud, 16000)
+  assert.equal(engine.snapshot().phase, 'speech')
+})
+
 test('details after the --- separator are shown but never spoken', () => {
   const { engine, spoken } = harness()
   engine.submit('查一下价格')
