@@ -27,6 +27,7 @@ export const DEFAULTS = {
   speakMode: 'stream',
   bargeIn: true,
   bargeSensitivity: 'medium',
+  advancedMode: true,
   prompt: '',
 }
 
@@ -59,6 +60,8 @@ export function normalizeSettings(raw) {
   if (Number.isFinite(rate)) next.rate = clamp(rate, 0.8, 1.3)
   if (typeof source.handsFree === 'boolean') next.handsFree = source.handsFree
   if (typeof source.bargeIn === 'boolean') next.bargeIn = source.bargeIn
+  // Missing for settings saved before the Lyrics view existed: default on.
+  if (typeof source.advancedMode === 'boolean') next.advancedMode = source.advancedMode
   return next
 }
 

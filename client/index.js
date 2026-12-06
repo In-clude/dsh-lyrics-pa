@@ -10,6 +10,7 @@ import { NS, DICT } from './dict.js'
 import { createActions } from './actions.js'
 import { createStore } from './store.js'
 import { injectStyles, LyricsPresence, LyricsHeroButton, LyricsSectionIcon, LyricsSettings } from './ui.js'
+import { LyricsView } from './view.js'
 
 /** @typedef {import('./types.js').PluginContext} PluginContext */
 
@@ -60,4 +61,39 @@ export function apply(ctx) {
     order: 60,
     inject: () => ({}),
   }, LyricsSectionIcon))
+
+  // The Lyrics view is an opt-out advanced feature: registered while its
+  // setting is on, disposed immediately when the user turns it off. The slot
+  // declaration may not exist yet (no Session), so the whole lifecycle waits
+  // inside the injection callback.
+  ctx.slots.inject('conversation.view', () => {
+    /** @type {(() => void) | null} */
+    let disposeView = null
+    let registered = false
+    const sync = () => {
+      const wanted = store.getSnapshot().settings.advancedMode === true
+      if (wanted === registered) return
+      registered = wanted
+      if (wanted) {
+        disposeView = ctx.slots.register({
+          name: 'conversation.view',
+          id: 'lyrics',
+          order: 20,
+          label: 'Lyrics',
+          locale: NS,
+          inject: () => actions,
+        }, LyricsView)
+      } else {
+        disposeView?.()
+        disposeView = null
+      }
+    }
+    sync()
+    const off = store.subscribe(sync)
+    return () => {
+      off()
+      disposeView?.()
+      disposeView = null
+    }
+  })
 }

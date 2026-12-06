@@ -13,7 +13,7 @@ DSH 安装版本：`0.2.2-rc.5`（`connection.fetch`、`settings.section`、`rem
 | 路径 | 职责 |
 |---|---|
 | `host/index.ts` | 宿主半源码（TypeScript）：`/voice` 命令、`voice:policy` 提示词 section、DeepSeek 凭据/路由探测、`/api/lyrics/{status,asr,tts,selftest}` 路由 |
-| `client/` | 浏览器半源码：`dict` `format` `settings` `audio` `speaker` `engine` `store` `registry` `orb` `orbview` `ui` `actions` `index` 十三个 ESM 模块 |
+| `client/` | 浏览器半源码：`dict` `format` `settings` `audio` `speaker` `engine` `store` `registry` `orb` `orbview` `transcript` `view` `ui` `actions` `index` 十五个 ESM 模块 |
 | `types/api.d.ts` | `/api/lyrics` 契约：`EngineStatus`、`AsrResult`、`SelfTestResult`、`ApiErrorBody`、`TtsRequest`，宿主与浏览器半共用这一份 |
 | `tsconfig.json`、`tsconfig.host.json` | 两套门禁：客户端 `checkJs`（`client/` + `types/`）与宿主 `tsc` 构建配置（`host/*.ts`，`--noEmit` 即类型检查） |
 | `scripts/build-client.mjs`、`scripts/stamp-host.mjs` | 零依赖构建：前者把 `client/*.js` 合成 `client.js`，后者把 tsc 产出的 `dist/index.js` 发布成根 `index.js` 并加生成头 |

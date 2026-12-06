@@ -35,30 +35,17 @@ const fakeRequire = (name) => {
       createElement() {},
       useState() {},
       useEffect() {},
+      useLayoutEffect() {},
       useRef() {},
       useCallback() {},
+      useMemo: factory => factory(),
       useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     }
   }
   throw new Error(`unexpected require: ${name}`)
 }
 
-test('build emits one module-loader script with no ESM syntax left', () => {
-  assert.ok(result.modules >= 10, `modules: ${result.modules}`)
-  assert.match(source, /^\/\*\*\n \* dsh-lyrics — browser half \(GENERATED/)
-  assert.equal(registration.id, 'dsh-lyrics-pa')
-  assert.doesNotMatch(source, /^\s*(?:import|export)\s/m)
-})
-
-test('the factory returns the plugin face without test hooks', () => {
-  const plugin = registration.factory(fakeRequire)
-  assert.equal(typeof plugin.apply, 'function')
-  assert.deepEqual([...plugin.inject], ['remote', 'slots', 'locale'])
-  assert.equal(plugin.__test, undefined)
-})
-
-test('apply registers the dock, the settings section and its icon, and the locale', () => {
-  const plugin = registration.factory(fakeRequire)
+function makeCtx() {
   const slots = []
   const locales = []
   const ctx = {
@@ -83,12 +70,59 @@ test('apply registers the dock, the settings section and its icon, and the local
       },
     },
   }
+  return { ctx, slots, locales }
+}
+
+test('build emits one module-loader script with no ESM syntax left', () => {
+  assert.ok(result.modules >= 10, `modules: ${result.modules}`)
+  assert.match(source, /^\/\*\*\n \* dsh-lyrics — browser half \(GENERATED/)
+  assert.equal(registration.id, 'dsh-lyrics-pa')
+  assert.doesNotMatch(source, /^\s*(?:import|export)\s/m)
+})
+
+test('the factory returns the plugin face without test hooks', () => {
+  const plugin = registration.factory(fakeRequire)
+  assert.equal(typeof plugin.apply, 'function')
+  assert.deepEqual([...plugin.inject], ['remote', 'slots', 'locale'])
+  assert.equal(plugin.__test, undefined)
+})
+
+test('apply registers the dock, the settings section and its icon, the Lyrics view, and the locale', () => {
+  const plugin = registration.factory(fakeRequire)
+  const { ctx, slots, locales } = makeCtx()
   plugin.apply(ctx)
   assert.deepEqual(slots.map(({ options }) => [options.name, options.id, options.order]), [
     ['conversation.composer.dock', 'lyrics', 6],
     ['conversation.hero.options', 'lyrics', 6],
     ['settings.section', 'lyrics', 60],
     ['settings.section.icon', 'lyrics', 60],
+    ['conversation.view', 'lyrics', 20],
   ])
+  const view = slots.find(({ options }) => options.name === 'conversation.view')
+  assert.equal(view?.options.label, 'Lyrics')
+  assert.equal(typeof view?.Component, 'function')
   assert.deepEqual(locales.map(([ns, dict]) => [ns, Object.keys(dict).sort()]), [['lyrics', ['en', 'zh']]])
+})
+
+test('advanced mode off keeps the Lyrics view unregistered', () => {
+  const previous = sandbox.window.localStorage
+  sandbox.window.localStorage = {
+    getItem: () => JSON.stringify({ advancedMode: false }),
+    setItem() {},
+  }
+  try {
+    const plugin = registration.factory(fakeRequire)
+    const { ctx, slots } = makeCtx()
+    plugin.apply(ctx)
+    assert.equal(slots.some(({ options }) => options.name === 'conversation.view'), false)
+    assert.deepEqual(slots.map(({ options }) => options.name), [
+      'conversation.composer.dock',
+      'conversation.hero.options',
+      'settings.section',
+      'settings.section.icon',
+    ])
+  } finally {
+    if (previous === undefined) delete sandbox.window.localStorage
+    else sandbox.window.localStorage = previous
+  }
 })

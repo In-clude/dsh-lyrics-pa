@@ -29,6 +29,37 @@ export function clamp(value, min, max) {
  */
 export const DETAIL_SEPARATOR = /^[ \t]*-{3,}[ \t\r]*$/m
 
+/** Local filesystem paths that must survive code stripping for TTS and the compact view. */
+const LOCAL_PATH = /(?<![\w/])(?:[A-Za-z]:[\\/]|\\\\)[^\s`"'<>|]+|(?<![\w.])\/(?:Users|home|var|tmp|opt|etc|mnt|Volumes|private|usr)\/[^\s`"'<>|]+/g
+/** Fenced and inline code regions; paths inside them are kept as spoken text. */
+const CODE_SEGMENT = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`/g
+/** Held path placeholders; the control characters cannot collide with reply text. */
+const PATH_TOKEN = /\u0001(\d+)\u0001/g
+
+/**
+ * Replace local paths inside code with placeholders, then protect the remaining
+ * paths, so the formatting pass cannot delete or reshape them.
+ * @param {string} text
+ * @returns {{ text: string, paths: string[] }}
+ */
+function protectLocalPaths(text) {
+  /** @type {string[]} */
+  const paths = []
+  /** @param {string} path */
+  const hold = (path) => {
+    paths.push(path)
+    return `\u0001${paths.length - 1}\u0001`
+  }
+  // A code block or inline snippet that carries a path contributes just that
+  // path; unrelated code is still dropped from speech.
+  let value = text.replace(CODE_SEGMENT, (segment) => {
+    const found = segment.match(LOCAL_PATH)
+    return found === null ? ' ' : ' ' + found.map(hold).join(' ') + ' '
+  })
+  value = value.replace(LOCAL_PATH, (path) => hold(path))
+  return { text: value, paths }
+}
+
 /**
  * The part of a reply a voice reads: everything before the explicit `---`
  * separator. A partial separator line still streaming in is held back, so the
@@ -55,7 +86,8 @@ export function speechPart(input) {
  */
 export function stripForSpeech(input) {
   if (typeof input !== 'string') return ''
-  let value = input
+  const protectedPaths = protectLocalPaths(input)
+  let value = protectedPaths.text
   value = value.replace(/```[\s\S]*?```/g, ' ')
   value = value.replace(/~~~[\s\S]*?~~~/g, ' ')
   value = value.replace(/`[^`\n]*`/g, ' ')
@@ -71,6 +103,7 @@ export function stripForSpeech(input) {
   value = value.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, ' ')
   value = value.replace(/[*_~#]/g, '')
   value = value.replace(/^[；;]+/, '')
+  value = value.replace(PATH_TOKEN, (_match, index) => protectedPaths.paths[Number(index)] ?? '')
   value = value.replace(/\s+/g, ' ').trim()
   return value
 }

@@ -30,6 +30,12 @@ declare module 'react' {
   /** Run an effect; the optional returned disposer cleans it up. */
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void
 
+  /** Run a layout effect before paint; the optional returned disposer cleans it up. */
+  export function useLayoutEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void
+
+  /** Memoize a computed value until its dependencies change. */
+  export function useMemo<T>(factory: () => T, deps?: readonly unknown[]): T
+
   /** A mutable ref box. */
   export function useRef(initial: any): any
 

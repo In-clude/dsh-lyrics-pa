@@ -80,11 +80,17 @@ export function initialSnapshot() {
 }
 
 const STYLE = `
-  .lyrics-root { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
+  .lyrics-root { display: grid; grid-template-rows: 1fr; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); transition: grid-template-rows 220ms ease, opacity 180ms ease; }
+  .lyrics-root-inner { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; min-height: 0; overflow: hidden; transition: padding 220ms ease; }
+  .lyrics-root[data-hidden="true"] { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
+  .lyrics-root[data-hidden="true"] .lyrics-root-inner { padding-top: 0; padding-bottom: 0; }
   .lyrics-bar { display: flex; align-items: center; gap: 8px; min-height: 26px; }
-  .lyrics-orb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; transition: background-color 180ms ease, box-shadow 180ms ease; }
-  .lyrics-orb:hover { background: var(--dsw-alias-bg-layer-2); }
-  .lyrics-orb[data-active="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+  /* Keep the hit target exactly 28px: no outer ring or hover plate, or the
+     orb looks larger than the composer row after voice mode turns on. */
+  .lyrics-orb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; cursor: pointer; transition: filter 180ms ease, box-shadow 180ms ease; }
+  .lyrics-orb:hover { filter: brightness(1.06); }
+  .lyrics-orb:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+  .lyrics-orb[data-active="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 20%, transparent); }
   .lyrics-orb-canvas { display: block; width: 100%; height: 100%; }
   .lyrics-status { color: var(--dsw-alias-label-primary); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .lyrics-status[data-hint="true"] { color: var(--dsw-alias-label-secondary); }
@@ -124,8 +130,20 @@ const STYLE = `
   .lyrics-orb-stage-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--dsw-alias-label-primary); }
   .lyrics-orb-states { display: flex; flex-wrap: wrap; gap: 6px; }
   .lyrics-orb-state[data-active="true"] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+  .lyrics-view { position: relative; display: block; box-sizing: border-box; height: 100%; min-height: 0; padding: 16px calc(var(--dsh-composer-side-clearance) + 16px) calc(var(--dsh-composer-height, 152px) + 16px); overflow: hidden; color: var(--dsw-alias-label-primary); }
+  .lyrics-view-stage { position: relative; display: flex; align-items: center; justify-content: center; height: 100%; min-height: 0; container-type: size; }
+  .lyrics-view-orb { display: block; flex: none; width: min(44cqh, 70cqw, 320px); height: min(44cqh, 70cqw, 320px); padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; cursor: pointer; transition: transform 180ms ease; }
+  .lyrics-view-orb:hover { transform: scale(1.02); }
+  .lyrics-view-orb:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 6px; }
+  .lyrics-view-error { position: absolute; left: 50%; bottom: calc(25% + 28px); width: min(480px, 80%); max-height: 2.8em; overflow: hidden; transform: translateX(-50%); text-align: center; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.45; }
+  .lyrics-view-log { position: absolute; right: 0; bottom: 0; left: 0; box-sizing: border-box; height: 25%; max-width: var(--dsh-chat-content-width); margin: 0 auto; padding: 8px 12px; overflow-y: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); scrollbar-width: thin; scrollbar-color: var(--dsw-alias-scrollbar-bg-l1) transparent; }
+  .lyrics-view-entry { display: flex; padding: 2px 0; font-size: 12px; line-height: 1.5; }
+  .lyrics-view-entry[data-role="user"] { justify-content: flex-end; }
+  .lyrics-view-entry-text { max-width: 86%; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .lyrics-view-entry[data-role="user"] .lyrics-view-entry-text { color: var(--dsw-alias-label-primary); }
+  .lyrics-view-entry[data-role="assistant"] .lyrics-view-entry-text { color: var(--dsw-alias-label-secondary); }
   @media (prefers-reduced-motion: reduce) {
-    .lyrics-swap { transition: none; }
+    .lyrics-swap, .lyrics-root, .lyrics-root-inner, .lyrics-view-orb { transition: none; }
   }
 `
 
@@ -152,7 +170,7 @@ function options(values, translate) {
  * @param {{ startScreen?: boolean }} [options] whether this seat is the blank New Session screen.
  * @returns {{ snap: Snapshot, engineRef: { current: VoiceEngine | null } }}
  */
-function useVoice(props, view, options) {
+export function useVoice(props, view, options) {
   const { sessionId } = props
   const [snap, setSnap] = React.useState(initialSnapshot)
   /** @type {{ current: VoiceEngine | null }} */
@@ -240,7 +258,7 @@ function useVoice(props, view, options) {
  * @param {Snapshot} snap
  * @returns {void}
  */
-function toggleVoice(engineRef, snap) {
+export function toggleVoice(engineRef, snap) {
   const engine = engineRef.current
   if (engine === null) return
   if (!snap.enabled) { void engine.enable(); return }
@@ -341,12 +359,47 @@ function LyricsStatus(props) {
   )
 }
 
+/** How long the dock body stays mounted for its exit transition. */
+const PRESENCE_EXIT_MS = 240
+
 /**
- * The composer-dock presence: the Session's voice state plus its full controls.
+ * Hold the dock body mounted through its height/opacity transition, then drop it.
+ * @param {boolean} active
+ * @param {number} delay
+ * @returns {boolean}
+ */
+function useGone(active, delay) {
+  const [gone, setGone] = React.useState(active)
+  React.useEffect(() => {
+    if (!active) {
+      setGone(false)
+      return undefined
+    }
+    const timer = setTimeout(() => { setGone(true) }, delay)
+    return () => { clearTimeout(timer) }
+  }, [active, delay])
+  return active && gone
+}
+
+/**
+ * The composer-dock shell: hides the seat while the Lyrics view owns this
+ * Session's orb, then unmounts the body so its engine seat is released.
  * @param {PresenceProps} props
  * @returns {any}
  */
 export function LyricsPresence(props) {
+  const active = useStore(props.store).lyricsViewSessions.includes(props.sessionId)
+  const gone = useGone(active, PRESENCE_EXIT_MS)
+  if (gone) return null
+  return h(LyricsPresenceBody, { ...props, hidden: active })
+}
+
+/**
+ * The mounted dock body: the Session's voice state plus its full controls.
+ * @param {PresenceProps & { hidden: boolean }} props
+ * @returns {any}
+ */
+function LyricsPresenceBody(props) {
   const { useChat, useSession } = props
   const partial = useChat(snapshot => snapshot.legacy.partial)
   const nodes = useChat(snapshot => snapshot.legacy.nodes)
@@ -375,7 +428,12 @@ export function LyricsPresence(props) {
     void engine.disable()
   }
 
-  return h('div', { className: 'lyrics-root' },
+  return h('div', {
+    className: 'lyrics-root',
+    'data-hidden': String(props.hidden),
+    'aria-hidden': props.hidden ? 'true' : undefined,
+  },
+  h('div', { className: 'lyrics-root-inner' },
     h('div', { className: 'lyrics-bar' },
       h('button', {
         type: 'button',
@@ -408,6 +466,7 @@ export function LyricsPresence(props) {
       }, translate('resumeSpeaking')) : null,
     ),
     snap.error !== '' ? h('div', { className: 'lyrics-alert', role: 'alert' }, snap.error) : null,
+  ),
   )
 }
 /**
@@ -548,6 +607,15 @@ export function LyricsSettings(props) {
       h('span', { className: 'lyrics-meta' }, onlineState + ' · ' + localState),
     ),
     h(OrbPreview, { translate }),
+    h('label', { className: 'lyrics-field lyrics-check' },
+      h('input', {
+        type: 'checkbox',
+        checked: settings.advancedMode,
+        onChange: (event) => update({ advancedMode: event.target.checked }),
+      }),
+      h('span', null, translate('settings.advancedMode')),
+    ),
+    h('div', { className: 'lyrics-note' }, translate('settings.advancedModeHint')),
     h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.asr')),
       h('select', {
         value: settings.asrEngine,

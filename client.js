@@ -7,12 +7,14 @@
  *   client/actions.js
  *   client/store.js
  *   client/ui.js
+ *   client/view.js
  *   client/format.js
  *   client/settings.js
  *   client/engine.js
  *   client/registry.js
  *   client/orb.js
  *   client/orbview.js
+ *   client/transcript.js
  *   client/audio.js
  *   client/speaker.js
  *
@@ -53,6 +55,7 @@ window.__ModuleLoader__.load({
       const { createActions } = __require('actions')
       const { createStore } = __require('store')
       const { injectStyles, LyricsPresence, LyricsHeroButton, LyricsSectionIcon, LyricsSettings } = __require('ui')
+      const { LyricsView } = __require('view')
 
       /** @typedef {import('./types.js').PluginContext} PluginContext */
 
@@ -103,6 +106,41 @@ window.__ModuleLoader__.load({
           order: 60,
           inject: () => ({}),
         }, LyricsSectionIcon))
+
+        // The Lyrics view is an opt-out advanced feature: registered while its
+        // setting is on, disposed immediately when the user turns it off. The slot
+        // declaration may not exist yet (no Session), so the whole lifecycle waits
+        // inside the injection callback.
+        ctx.slots.inject('conversation.view', () => {
+          /** @type {(() => void) | null} */
+          let disposeView = null
+          let registered = false
+          const sync = () => {
+            const wanted = store.getSnapshot().settings.advancedMode === true
+            if (wanted === registered) return
+            registered = wanted
+            if (wanted) {
+              disposeView = ctx.slots.register({
+                name: 'conversation.view',
+                id: 'lyrics',
+                order: 20,
+                label: 'Lyrics',
+                locale: NS,
+                inject: () => actions,
+              }, LyricsView)
+            } else {
+              disposeView?.()
+              disposeView = null
+            }
+          }
+          sync()
+          const off = store.subscribe(sync)
+          return () => {
+            off()
+            disposeView?.()
+            disposeView = null
+          }
+        })
       }
 
       Object.assign(exports, { inject, apply })
@@ -148,6 +186,9 @@ window.__ModuleLoader__.load({
           'settings.title': 'Lyrics',
           'settings.orb': '形象预览',
           'settings.orbHint': '闲置、倾听、思考、说话四种状态；语音对话时自动切换。',
+          'settings.advancedMode': '高级模式',
+          'settings.advancedModeHint': '默认开启。进入 Lyrics 视图会自动请求麦克风并开启语音；记录区只保留你的输入和不超过 100 字的最简回复，高度为主区的四分之一，输入框下方的形象会淡出。',
+          'view.transcript': '对话记录',
           'orb.idle': '闲置',
           'orb.listening': '倾听',
           'orb.thinking': '思考',
@@ -253,6 +294,9 @@ window.__ModuleLoader__.load({
           'settings.title': 'Lyrics',
           'settings.orb': 'Orb preview',
           'settings.orbHint': 'Idle, listening, thinking, and speaking; it follows the voice loop automatically.',
+          'settings.advancedMode': 'Advanced mode',
+          'settings.advancedModeHint': 'On by default. Entering the Lyrics view asks for the microphone and starts voice mode; the transcript keeps only your input and replies trimmed to 100 characters at a quarter of the main area, and the orb below the composer fades out.',
+          'view.transcript': 'Transcript',
           'orb.idle': 'Idle',
           'orb.listening': 'Listening',
           'orb.thinking': 'Thinking',
@@ -533,6 +577,7 @@ window.__ModuleLoader__.load({
           status: null,
           selftest: null,
           latency: { asr: 0, firstText: 0, firstSpeech: 0 },
+          lyricsViewSessions: [],
         }
         /** @type {Set<() => void>} */
         const listeners = new Set()
@@ -648,11 +693,17 @@ window.__ModuleLoader__.load({
       }
 
       const STYLE = `
-        .lyrics-root { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
+        .lyrics-root { display: grid; grid-template-rows: 1fr; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); transition: grid-template-rows 220ms ease, opacity 180ms ease; }
+        .lyrics-root-inner { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; min-height: 0; overflow: hidden; transition: padding 220ms ease; }
+        .lyrics-root[data-hidden="true"] { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
+        .lyrics-root[data-hidden="true"] .lyrics-root-inner { padding-top: 0; padding-bottom: 0; }
         .lyrics-bar { display: flex; align-items: center; gap: 8px; min-height: 26px; }
-        .lyrics-orb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; transition: background-color 180ms ease, box-shadow 180ms ease; }
-        .lyrics-orb:hover { background: var(--dsw-alias-bg-layer-2); }
-        .lyrics-orb[data-active="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+        /* Keep the hit target exactly 28px: no outer ring or hover plate, or the
+           orb looks larger than the composer row after voice mode turns on. */
+        .lyrics-orb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; cursor: pointer; transition: filter 180ms ease, box-shadow 180ms ease; }
+        .lyrics-orb:hover { filter: brightness(1.06); }
+        .lyrics-orb:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+        .lyrics-orb[data-active="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 20%, transparent); }
         .lyrics-orb-canvas { display: block; width: 100%; height: 100%; }
         .lyrics-status { color: var(--dsw-alias-label-primary); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .lyrics-status[data-hint="true"] { color: var(--dsw-alias-label-secondary); }
@@ -692,8 +743,20 @@ window.__ModuleLoader__.load({
         .lyrics-orb-stage-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--dsw-alias-label-primary); }
         .lyrics-orb-states { display: flex; flex-wrap: wrap; gap: 6px; }
         .lyrics-orb-state[data-active="true"] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+        .lyrics-view { position: relative; display: block; box-sizing: border-box; height: 100%; min-height: 0; padding: 16px calc(var(--dsh-composer-side-clearance) + 16px) calc(var(--dsh-composer-height, 152px) + 16px); overflow: hidden; color: var(--dsw-alias-label-primary); }
+        .lyrics-view-stage { position: relative; display: flex; align-items: center; justify-content: center; height: 100%; min-height: 0; container-type: size; }
+        .lyrics-view-orb { display: block; flex: none; width: min(44cqh, 70cqw, 320px); height: min(44cqh, 70cqw, 320px); padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; cursor: pointer; transition: transform 180ms ease; }
+        .lyrics-view-orb:hover { transform: scale(1.02); }
+        .lyrics-view-orb:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 6px; }
+        .lyrics-view-error { position: absolute; left: 50%; bottom: calc(25% + 28px); width: min(480px, 80%); max-height: 2.8em; overflow: hidden; transform: translateX(-50%); text-align: center; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.45; }
+        .lyrics-view-log { position: absolute; right: 0; bottom: 0; left: 0; box-sizing: border-box; height: 25%; max-width: var(--dsh-chat-content-width); margin: 0 auto; padding: 8px 12px; overflow-y: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); scrollbar-width: thin; scrollbar-color: var(--dsw-alias-scrollbar-bg-l1) transparent; }
+        .lyrics-view-entry { display: flex; padding: 2px 0; font-size: 12px; line-height: 1.5; }
+        .lyrics-view-entry[data-role="user"] { justify-content: flex-end; }
+        .lyrics-view-entry-text { max-width: 86%; overflow-wrap: anywhere; white-space: pre-wrap; }
+        .lyrics-view-entry[data-role="user"] .lyrics-view-entry-text { color: var(--dsw-alias-label-primary); }
+        .lyrics-view-entry[data-role="assistant"] .lyrics-view-entry-text { color: var(--dsw-alias-label-secondary); }
         @media (prefers-reduced-motion: reduce) {
-          .lyrics-swap { transition: none; }
+          .lyrics-swap, .lyrics-root, .lyrics-root-inner, .lyrics-view-orb { transition: none; }
         }
       `
 
@@ -909,12 +972,47 @@ window.__ModuleLoader__.load({
         )
       }
 
+      /** How long the dock body stays mounted for its exit transition. */
+      const PRESENCE_EXIT_MS = 240
+
       /**
-       * The composer-dock presence: the Session's voice state plus its full controls.
+       * Hold the dock body mounted through its height/opacity transition, then drop it.
+       * @param {boolean} active
+       * @param {number} delay
+       * @returns {boolean}
+       */
+      function useGone(active, delay) {
+        const [gone, setGone] = React.useState(active)
+        React.useEffect(() => {
+          if (!active) {
+            setGone(false)
+            return undefined
+          }
+          const timer = setTimeout(() => { setGone(true) }, delay)
+          return () => { clearTimeout(timer) }
+        }, [active, delay])
+        return active && gone
+      }
+
+      /**
+       * The composer-dock shell: hides the seat while the Lyrics view owns this
+       * Session's orb, then unmounts the body so its engine seat is released.
        * @param {PresenceProps} props
        * @returns {any}
        */
       function LyricsPresence(props) {
+        const active = useStore(props.store).lyricsViewSessions.includes(props.sessionId)
+        const gone = useGone(active, PRESENCE_EXIT_MS)
+        if (gone) return null
+        return h(LyricsPresenceBody, { ...props, hidden: active })
+      }
+
+      /**
+       * The mounted dock body: the Session's voice state plus its full controls.
+       * @param {PresenceProps & { hidden: boolean }} props
+       * @returns {any}
+       */
+      function LyricsPresenceBody(props) {
         const { useChat, useSession } = props
         const partial = useChat(snapshot => snapshot.legacy.partial)
         const nodes = useChat(snapshot => snapshot.legacy.nodes)
@@ -943,7 +1041,12 @@ window.__ModuleLoader__.load({
           void engine.disable()
         }
 
-        return h('div', { className: 'lyrics-root' },
+        return h('div', {
+          className: 'lyrics-root',
+          'data-hidden': String(props.hidden),
+          'aria-hidden': props.hidden ? 'true' : undefined,
+        },
+        h('div', { className: 'lyrics-root-inner' },
           h('div', { className: 'lyrics-bar' },
             h('button', {
               type: 'button',
@@ -976,6 +1079,7 @@ window.__ModuleLoader__.load({
             }, translate('resumeSpeaking')) : null,
           ),
           snap.error !== '' ? h('div', { className: 'lyrics-alert', role: 'alert' }, snap.error) : null,
+        ),
         )
       }
       /**
@@ -1116,6 +1220,15 @@ window.__ModuleLoader__.load({
             h('span', { className: 'lyrics-meta' }, onlineState + ' · ' + localState),
           ),
           h(OrbPreview, { translate }),
+          h('label', { className: 'lyrics-field lyrics-check' },
+            h('input', {
+              type: 'checkbox',
+              checked: settings.advancedMode,
+              onChange: (event) => update({ advancedMode: event.target.checked }),
+            }),
+            h('span', null, translate('settings.advancedMode')),
+          ),
+          h('div', { className: 'lyrics-note' }, translate('settings.advancedModeHint')),
           h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.asr')),
             h('select', {
               value: settings.asrEngine,
@@ -1213,7 +1326,154 @@ window.__ModuleLoader__.load({
         )
       }
 
-      Object.assign(exports, { initialSnapshot, LyricsHeroButton, LyricsPresence, injectStyles, LyricsSectionIcon, LyricsSettings })
+      Object.assign(exports, { initialSnapshot, useVoice, toggleVoice, LyricsHeroButton, LyricsPresence, injectStyles, LyricsSectionIcon, LyricsSettings })
+    })
+    modules.set('view', (exports) => {
+      // @ts-check
+      /**
+       * dsh-lyrics — browser half, view: the Lyrics conversation view.
+       *
+       * The view keeps the orb as the only process signal: reasoning, tool calls, and
+       * every other Agent step stay out of the record. The standard composer remains
+       * below, and the transcript is the compact user/assistant projection from
+       * `transcript.js`.
+       *
+       * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
+       * the generated root client.js. Imports must be relative `./x.js` files or `react`.
+       */
+
+      const React = __require('react')
+      const { DICT } = __require('dict')
+      const { orbStateOf } = __require('orb')
+      const { VoiceOrb } = __require('orbview')
+      const { compactTranscript } = __require('transcript')
+      const { toggleVoice, useVoice } = __require('ui')
+
+      /** @typedef {import('./types.js').EngineActions} EngineActions */
+      /** @typedef {import('./types.js').Store} Store */
+      /** @typedef {import('./types.js').TranslateFn} TranslateFn */
+
+      /**
+       * The standard Session props and injected actions this view reads. The slot
+       * owner passes more (view focus callbacks and chat helpers), which are unused.
+       * @typedef {object} LyricsViewProps
+       * @property {string} sessionId
+       * @property {Store} store
+       * @property {(selector: (snapshot: any) => any) => any} useChat
+       * @property {(selector: (snapshot: any) => any) => any} useSession
+       * @property {{ setDraft: (text: string) => void, submit: () => void }} inputActions
+       * @property {TranslateFn} [t]
+       * @property {() => boolean} hasSpeech
+       * @property {EngineActions['transcribeLocal']} transcribeLocal
+       * @property {EngineActions['setVoiceMode']} setVoiceMode
+       * @property {EngineActions['report']} report
+       * @property {EngineActions['refreshStatus']} refreshStatus
+       * @property {EngineActions['runSelfTest']} runSelfTest
+       * @property {(listener: () => void) => (() => void)} [onConnectionReset]
+       */
+
+      const h = React.createElement
+
+      /** How close to the floor the reader must be before new rows follow. */
+      const STICK_SLACK_PX = 24
+
+      /**
+       * The Lyrics view: one persistent orb and a quarter-height, process-free record.
+       * @param {LyricsViewProps} props
+       * @returns {any}
+       */
+      function LyricsView(props) {
+        const { useChat, useSession, sessionId, store } = props
+        const partial = useChat(snapshot => snapshot.legacy.partial)
+        const nodes = useChat(snapshot => snapshot.legacy.nodes)
+        const running = useSession(snapshot => snapshot.running)
+        const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
+        const blank = useSession(snapshot => snapshot.blank)
+        const translate = React.useCallback(
+          (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
+          [props.t],
+        )
+        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
+
+        // Entering the view arms voice once. enable() and resume() are idempotent, so
+        // the 240 ms overlap with the dock seat cannot double-start the microphone.
+        const opened = React.useRef(false)
+        React.useEffect(() => {
+          if (opened.current) return undefined
+          opened.current = true
+          const engine = engineRef.current
+          if (engine === null) return undefined
+          const current = engine.snapshot()
+          if (!current.enabled) void engine.enable()
+          else if (current.phase === 'idle') void engine.resume()
+          return undefined
+        }, [engineRef])
+
+        // The composer dock reads this set to fade its own orb out for this Session.
+        React.useLayoutEffect(() => {
+          const current = store.getSnapshot().lyricsViewSessions
+          if (!current.includes(sessionId)) store.set({ lyricsViewSessions: [...current, sessionId] })
+          return () => {
+            store.set({
+              lyricsViewSessions: store.getSnapshot().lyricsViewSessions.filter(id => id !== sessionId),
+            })
+          }
+        }, [store, sessionId])
+
+        const entries = React.useMemo(() => compactTranscript(nodes, partial), [nodes, partial])
+        const logRef = React.useRef(null)
+        const stick = React.useRef(true)
+        React.useEffect(() => {
+          const element = logRef.current
+          if (element !== null && stick.current) element.scrollTop = element.scrollHeight
+        }, [entries])
+
+        const active = snap.enabled
+        const phase = snap.phase
+        const orbState = orbStateOf(phase, running)
+        const mood = snap.error !== '' ? 'alert' : 'live'
+        const orbLabel = !active
+          ? translate('startLabel')
+          : (phase === 'idle' ? translate('continue') : translate('close'))
+
+        return h('div', {
+          className: 'lyrics-view',
+          'data-lyrics-view': '',
+          'data-conversation-composer-overlay': '',
+        },
+        h('div', { className: 'lyrics-view-stage' },
+          h('button', {
+            type: 'button',
+            className: 'lyrics-view-orb',
+            'data-phase': phase,
+            'aria-pressed': active,
+            'aria-label': orbLabel,
+            title: orbLabel,
+            onClick: () => toggleVoice(engineRef, snap),
+          }, h(VoiceOrb, { size: 320, state: orbState, mood, level: snap.level })),
+          snap.error !== '' ? h('div', { className: 'lyrics-view-error', role: 'alert' }, snap.error) : null,
+          h('div', {
+            className: 'lyrics-view-log',
+            ref: logRef,
+            role: 'log',
+            'aria-live': 'off',
+            'aria-label': translate('view.transcript'),
+            onScroll: () => {
+              const element = logRef.current
+              if (element === null) return
+              stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < STICK_SLACK_PX
+            },
+          }, entries.map(entry => h('div', {
+            key: entry.key,
+            className: 'lyrics-view-entry',
+            'data-role': entry.role,
+            'data-streaming': entry.streaming === true ? 'true' : undefined,
+          }, h('span', { className: 'lyrics-view-entry-text' }, entry.text)))),
+        ),
+        )
+      }
+
+      Object.assign(exports, { LyricsView })
     })
     modules.set('format', (exports) => {
       // @ts-check
@@ -1247,6 +1507,37 @@ window.__ModuleLoader__.load({
        */
       const DETAIL_SEPARATOR = /^[ \t]*-{3,}[ \t\r]*$/m
 
+      /** Local filesystem paths that must survive code stripping for TTS and the compact view. */
+      const LOCAL_PATH = /(?<![\w/])(?:[A-Za-z]:[\\/]|\\\\)[^\s`"'<>|]+|(?<![\w.])\/(?:Users|home|var|tmp|opt|etc|mnt|Volumes|private|usr)\/[^\s`"'<>|]+/g
+      /** Fenced and inline code regions; paths inside them are kept as spoken text. */
+      const CODE_SEGMENT = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`/g
+      /** Held path placeholders; the control characters cannot collide with reply text. */
+      const PATH_TOKEN = /\u0001(\d+)\u0001/g
+
+      /**
+       * Replace local paths inside code with placeholders, then protect the remaining
+       * paths, so the formatting pass cannot delete or reshape them.
+       * @param {string} text
+       * @returns {{ text: string, paths: string[] }}
+       */
+      function protectLocalPaths(text) {
+        /** @type {string[]} */
+        const paths = []
+        /** @param {string} path */
+        const hold = (path) => {
+          paths.push(path)
+          return `\u0001${paths.length - 1}\u0001`
+        }
+        // A code block or inline snippet that carries a path contributes just that
+        // path; unrelated code is still dropped from speech.
+        let value = text.replace(CODE_SEGMENT, (segment) => {
+          const found = segment.match(LOCAL_PATH)
+          return found === null ? ' ' : ' ' + found.map(hold).join(' ') + ' '
+        })
+        value = value.replace(LOCAL_PATH, (path) => hold(path))
+        return { text: value, paths }
+      }
+
       /**
        * The part of a reply a voice reads: everything before the explicit `---`
        * separator. A partial separator line still streaming in is held back, so the
@@ -1273,7 +1564,8 @@ window.__ModuleLoader__.load({
        */
       function stripForSpeech(input) {
         if (typeof input !== 'string') return ''
-        let value = input
+        const protectedPaths = protectLocalPaths(input)
+        let value = protectedPaths.text
         value = value.replace(/```[\s\S]*?```/g, ' ')
         value = value.replace(/~~~[\s\S]*?~~~/g, ' ')
         value = value.replace(/`[^`\n]*`/g, ' ')
@@ -1289,6 +1581,7 @@ window.__ModuleLoader__.load({
         value = value.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, ' ')
         value = value.replace(/[*_~#]/g, '')
         value = value.replace(/^[；;]+/, '')
+        value = value.replace(PATH_TOKEN, (_match, index) => protectedPaths.paths[Number(index)] ?? '')
         value = value.replace(/\s+/g, ' ').trim()
         return value
       }
@@ -1414,6 +1707,7 @@ window.__ModuleLoader__.load({
         speakMode: 'stream',
         bargeIn: true,
         bargeSensitivity: 'medium',
+        advancedMode: true,
         prompt: '',
       }
 
@@ -1446,6 +1740,8 @@ window.__ModuleLoader__.load({
         if (Number.isFinite(rate)) next.rate = clamp(rate, 0.8, 1.3)
         if (typeof source.handsFree === 'boolean') next.handsFree = source.handsFree
         if (typeof source.bargeIn === 'boolean') next.bargeIn = source.bargeIn
+        // Missing for settings saved before the Lyrics view existed: default on.
+        if (typeof source.advancedMode === 'boolean') next.advancedMode = source.advancedMode
         return next
       }
 
@@ -3499,6 +3795,174 @@ window.__ModuleLoader__.load({
       }
 
       Object.assign(exports, { VoiceOrb })
+    })
+    modules.set('transcript', (exports) => {
+      // @ts-check
+      /**
+       * dsh-lyrics — browser half, transcript: the compact conversation record shown by the
+       * Lyrics view.
+       *
+       * The view deliberately drops the Agent process: reasoning, tool calls, commands,
+       * injected context, and compaction rows never reach it. It keeps only human input
+       * and the shortest useful part of each model reply.
+       *
+       * Source module. Build with `node scripts/build-client.mjs`; the served artifact is
+       * the generated root client.js. This module imports no React and no DOM so it can be
+       * unit-tested directly under Node.
+       */
+
+      const { speechPart, stripForSpeech } = __require('format')
+
+      /** One text-bearing content block on a message. @typedef {{ kind?: string, type?: string, text?: string }} TranscriptBlock */
+      /**
+       * The loose legacy Chat node shape the view reads: user messages carry `content`,
+       * assistant messages carry `blocks`.
+       * @typedef {object} TranscriptNode
+       * @property {string} [kind]
+       * @property {readonly TranscriptBlock[]} [content]
+       * @property {readonly TranscriptBlock[]} [blocks]
+       */
+      /** @typedef {'user' | 'assistant'} TranscriptRole */
+      /**
+       * One compact row: a human input or the shortest model reply for its turn.
+       * @typedef {object} TranscriptEntry
+       * @property {string} key
+       * @property {TranscriptRole} role
+       * @property {string} text
+       * @property {boolean} [streaming]
+       */
+
+      /** Hard cap for a model reply in the compact record, counted in Unicode code points. */
+      const MAX_REPLY_CHARS = 100
+
+      /**
+       * Concatenate the text blocks of one message.
+       * @param {readonly TranscriptBlock[] | undefined} blocks
+       * @param {'kind' | 'type'} marker
+       * @returns {string}
+       */
+      function textOf(blocks, marker) {
+        if (!Array.isArray(blocks)) return ''
+        let out = ''
+        for (const block of blocks) {
+          if (block !== null && typeof block === 'object' && block[marker] === 'text' && typeof block.text === 'string') {
+            out += block.text
+          }
+        }
+        return out
+      }
+
+      /**
+       * Collapse arbitrary whitespace into single spaces.
+       * @param {string} text
+       * @returns {string}
+       */
+      function collapse(text) {
+        return text.replace(/\s+/gu, ' ').trim()
+      }
+
+      /**
+       * Cut text to at most `max` Unicode code points, marking a cut with an ellipsis.
+       * @param {string} text
+       * @param {number} [max]
+       * @returns {string}
+       */
+      function clipText(text, max = MAX_REPLY_CHARS) {
+        const chars = Array.from(text)
+        if (chars.length <= max) return text
+        const keep = Math.max(0, max - 1)
+        return chars.slice(0, keep).join('') + '…'
+      }
+
+      /**
+       * The human side of one node, kept verbatim apart from whitespace folding.
+       * @param {TranscriptNode} node
+       * @returns {string}
+       */
+      function userText(node) {
+        return collapse(textOf(node.content, 'type'))
+      }
+
+      /**
+       * The shortest useful model reply: the spoken part before `---`, stripped of
+       * formatting, then capped at 100 code points.
+       * @param {TranscriptNode} node
+       * @returns {string}
+       */
+      function replyText(node) {
+        return clipText(collapse(stripForSpeech(speechPart(textOf(node.blocks, 'kind')))))
+      }
+
+      /**
+       * Project the legacy Chat stream into the compact Lyrics record.
+       *
+       * Each human message opens a group; later assistant text in the same group
+       * replaces earlier steps, so a turn with tools still contributes one final reply.
+       * A live partial is appended to the last group (or replaces its settled reply) so
+       * the record follows streaming output.
+       * @param {readonly TranscriptNode[]} nodes
+       * @param {TranscriptNode | null | undefined} partial
+       * @returns {readonly TranscriptEntry[]}
+       */
+      function compactTranscript(nodes, partial) {
+        /** @type {{ user: TranscriptEntry | null, assistant: TranscriptEntry | null }[]} */
+        const groups = []
+        let current = /** @type {{ user: TranscriptEntry | null, assistant: TranscriptEntry | null } | null} */ (null)
+        const list = Array.isArray(nodes) ? nodes : []
+
+        for (let index = 0; index < list.length; index += 1) {
+          const node = list[index]
+          if (node === null || typeof node !== 'object') continue
+          if (node.kind === 'user' || node.kind === 'steering') {
+            const text = userText(node)
+            current = {
+              user: text === '' ? null : { key: `u:${index}`, role: 'user', text },
+              assistant: null,
+            }
+            groups.push(current)
+            continue
+          }
+          if (node.kind === 'assistant') {
+            const text = replyText(node)
+            if (text === '') continue
+            const entry = /** @type {TranscriptEntry} */ ({ key: `a:${index}`, role: 'assistant', text })
+            if (current === null) {
+              current = { user: null, assistant: entry }
+              groups.push(current)
+            } else {
+              current.assistant = entry
+            }
+          }
+        }
+
+        if (partial !== null && partial !== undefined && typeof partial === 'object') {
+          const text = replyText(partial)
+          if (text !== '') {
+            const entry = /** @type {TranscriptEntry} */ ({
+              key: 'p:partial',
+              role: 'assistant',
+              text,
+              streaming: true,
+            })
+            if (current === null) {
+              current = { user: null, assistant: entry }
+              groups.push(current)
+            } else {
+              current.assistant = entry
+            }
+          }
+        }
+
+        /** @type {TranscriptEntry[]} */
+        const entries = []
+        for (const group of groups) {
+          if (group.user !== null) entries.push(group.user)
+          if (group.assistant !== null) entries.push(group.assistant)
+        }
+        return entries
+      }
+
+      Object.assign(exports, { MAX_REPLY_CHARS, clipText, userText, replyText, compactTranscript })
     })
     modules.set('audio', (exports) => {
       // @ts-check

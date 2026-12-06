@@ -23,6 +23,7 @@ export function createStore() {
     status: null,
     selftest: null,
     latency: { asr: 0, firstText: 0, firstSpeech: 0 },
+    lyricsViewSessions: [],
   }
   /** @type {Set<() => void>} */
   const listeners = new Set()

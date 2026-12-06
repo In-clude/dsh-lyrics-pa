@@ -52,6 +52,20 @@ test('stripForSpeech removes formatting and keeps readable text', () => {
   assert.doesNotMatch(output, /\*\*/)
 })
 
+test('stripForSpeech keeps local paths inside code', () => {
+  const inline = stripForSpeech('文件在 `D:\\zhen\\dsh_project\\dsh-lyrics\\client\\ui.js`，请查看。')
+  assert.match(inline, /文件在/)
+  assert.match(inline, /D:\\zhen\\dsh_project\\dsh-lyrics\\client\\ui\.js/)
+
+  const fenced = stripForSpeech('输出目录：\n```\nC:\\Users\\真\\out.txt\n```\n完成。')
+  assert.match(fenced, /C:\\Users\\真\\out\.txt/)
+
+  assert.match(stripForSpeech('见 /home/user/app.log'), /\/home\/user\/app\.log/)
+  // Non-path code is still dropped, and a URL is not mistaken for a local path.
+  assert.doesNotMatch(stripForSpeech('运行 `npm run build` 即可'), /npm run build/)
+  assert.doesNotMatch(stripForSpeech('https://example.com/home/user'), /home\/user/)
+})
+
 test('stripForSpeech survives empty and non-string input', () => {
   assert.equal(stripForSpeech(''), '')
   assert.equal(stripForSpeech(undefined), '')

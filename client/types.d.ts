@@ -62,6 +62,8 @@ export interface Settings {
   speakMode: 'stream' | 'final'
   bargeIn: boolean
   bargeSensitivity: 'low' | 'medium' | 'high'
+  /** Whether the Lyrics conversation view is registered; defaults on. */
+  advancedMode: boolean
   /** Custom voice-mode guidance; empty means the host default applies. */
   prompt: string
 }
@@ -133,6 +135,8 @@ export interface StoreSnapshot {
   status: EngineStatus | null
   selftest: SelftestState | null
   latency: Latency
+  /** Sessions currently showing the Lyrics view, so the composer dock can hide. */
+  lyricsViewSessions: readonly string[]
 }
 
 /** The store the presence and the engine share. */
@@ -277,6 +281,6 @@ export interface PluginContext {
   locale: { register(namespace: string, dict: LocaleDict): unknown }
   slots: {
     inject(slot: string, callback: () => unknown): void
-    register(options: SlotRegistration, component: unknown): unknown
+    register(options: SlotRegistration, component: unknown): () => void
   }
 }

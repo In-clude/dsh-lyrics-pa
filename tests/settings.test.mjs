@@ -5,6 +5,7 @@ import { DEFAULTS, chooseEngines, normalizeSettings } from '../client/settings.j
 test('normalizeSettings keeps known fields and clamps the rate', () => {
   const defaults = normalizeSettings(undefined)
   assert.deepEqual(defaults, DEFAULTS)
+  assert.equal(defaults.advancedMode, true)
 
   const tuned = normalizeSettings({
     asrEngine: 'deepseek',
@@ -29,6 +30,8 @@ test('normalizeSettings keeps known fields and clamps the rate', () => {
   assert.equal(normalizeSettings({ deepseekVoice: 'nope' }).deepseekVoice, 'stella')
   assert.equal(normalizeSettings({ prompt: '  keep  ' }).prompt, '  keep  ')
   assert.equal(normalizeSettings({ prompt: 42 }).prompt, '')
+  assert.equal(normalizeSettings({ advancedMode: false }).advancedMode, false)
+  assert.equal(normalizeSettings({ advancedMode: 'no' }).advancedMode, true)
 })
 
 test('chooseEngines prefers DeepSeek on the official route, then local', () => {
