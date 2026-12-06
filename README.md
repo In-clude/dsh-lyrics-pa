@@ -85,3 +85,8 @@ npm run typecheck               # 两套 tsc：客户端 checkJs + 宿主 --noEm
 宿主是真正的 TypeScript（`strict`），`index.js` 由 `tsc -p tsconfig.host.json` 产出并加上生成头；客户端仍是 JS + JSDoc（`allowJs` + `checkJs`，同样 `strict`）。需要 `npm install` 一次（`typescript`、`@types/node` 只在 devDependencies，运行时不用）。`node --test` 会先跑类型检查（`tests/typecheck.test.mjs` 用 TypeScript 编译器 API 检查两套 tsconfig），类型不过测试直接失败；没装依赖时该测试会自动跳过。`/api/lyrics` 的响应形状写在 `types/api.d.ts` 里，两边共用同一份定义；客户端私有形状在 `client/types.d.ts`，`react` 由最小的 `client/react.d.ts` 声明，不引入 `@types/react`。
 
 两个构建脚本只用 Node 内置模块（`node:vm` 做语法校验），没有 npm 依赖；客户端构建接受的语法只有相对 import、`react` 模块表入口，以及 `export function / class / const`。生成的 `index.js` 唯一一个 import 是 `import type`（已被擦除），运行时只用 Node 全局 `fetch` / `FormData` / `Blob`。适配 DSH `0.2.2-rc.5`（`connection.fetch`、`systemPrompt.section`、`remote.commands` 等实验性/内部接口可能随版本变化）。
+
+## 许可
+
+[MIT](LICENSE) © 2026 In-clude
+

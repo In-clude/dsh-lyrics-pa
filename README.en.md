@@ -87,3 +87,8 @@ The host half is real TypeScript (`strict`); `index.js` is emitted by `tsc -p ts
 Both build scripts use only Node built-ins (`node:vm` for syntax validation) and have no npm dependencies. The client build accepts only relative imports, the `react` module-table entry, and `export function / class / const`. The generated `index.js` has a single import, `import type` (already erased), and at runtime uses only the Node globals `fetch` / `FormData` / `Blob`. It targets DSH `0.2.2-rc.5` (`connection.fetch`, `systemPrompt.section`, `remote.commands`, and other experimental/internal interfaces may change between releases).
 
 CI (`.github/workflows/ci.yml`) runs the same build and test commands on every push to `main` and every pull request, and fails when `index.js` or `client.js` is out of date with its sources.
+
+## License
+
+[MIT](LICENSE) © 2026 In-clude
+

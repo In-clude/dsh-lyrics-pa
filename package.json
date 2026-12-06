@@ -12,6 +12,7 @@
     "url": "https://github.com/In-clude/dsh-lyrics-pa/issues"
   },
   "author": "In-clude",
+  "license": "MIT",
   "keywords": [
     "dsh",
     "dsh-plugin",
