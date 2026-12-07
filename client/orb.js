@@ -400,7 +400,7 @@ export class OrbRenderer {
     context.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
     context.clearRect(0, 0, size, size)
 
-    this.drawBackdrop(context, center, size, accent, gemR, ringOut, dormant)
+    this.drawBackdrop(context, center, size, accent, gemR, dormant)
 
     context.save()
     context.translate(center, center)
@@ -418,22 +418,11 @@ export class OrbRenderer {
    * @param {number} size
    * @param {number[]} accent
    * @param {number} gemR
-   * @param {number} ringOut
    * @param {number} dormant
    */
-  drawBackdrop(context, center, size, accent, gemR, ringOut, dormant) {
+  drawBackdrop(context, center, size, accent, gemR, dormant) {
     context.save()
     context.translate(center, center)
-    // A soft contact shadow keeps the gem readable on a light page.
-    const shadow = context.createRadialGradient(0, 0, ringOut * 0.55, 0, 0, ringOut * 1.65)
-    shadow.addColorStop(0, 'rgba(8, 16, 36, 0.16)')
-    shadow.addColorStop(0.65, 'rgba(8, 16, 36, 0.05)')
-    shadow.addColorStop(1, 'rgba(8, 16, 36, 0)')
-    context.fillStyle = shadow
-    context.beginPath()
-    context.arc(0, 0, ringOut * 1.65, 0, TAU)
-    context.fill()
-
     // The aura: wide, soft, and slightly stronger while the orb has energy.
     const glowColor = this.mood === 'alert' ? [255, 104, 96] : accent
     const glow = context.createRadialGradient(0, 0, gemR * 0.35, 0, 0, size * 0.5)

@@ -700,10 +700,9 @@ window.__ModuleLoader__.load({
         .lyrics-bar { display: flex; align-items: center; gap: 8px; min-height: 26px; }
         /* Keep the hit target exactly 28px: no outer ring or hover plate, or the
            orb looks larger than the composer row after voice mode turns on. */
-        .lyrics-orb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; cursor: pointer; transition: filter 180ms ease, box-shadow 180ms ease; }
+        .lyrics-orb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; cursor: pointer; transition: filter 180ms ease; }
         .lyrics-orb:hover { filter: brightness(1.06); }
         .lyrics-orb:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
-        .lyrics-orb[data-active="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 20%, transparent); }
         .lyrics-orb-canvas { display: block; width: 100%; height: 100%; }
         .lyrics-status { color: var(--dsw-alias-label-primary); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .lyrics-status[data-hint="true"] { color: var(--dsw-alias-label-secondary); }
@@ -1051,7 +1050,6 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'lyrics-orb',
-              'data-active': String(active),
               'data-phase': phase,
               'aria-pressed': active,
               'aria-label': orbLabel,
@@ -3255,7 +3253,7 @@ window.__ModuleLoader__.load({
           context.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
           context.clearRect(0, 0, size, size)
 
-          this.drawBackdrop(context, center, size, accent, gemR, ringOut, dormant)
+          this.drawBackdrop(context, center, size, accent, gemR, dormant)
 
           context.save()
           context.translate(center, center)
@@ -3273,22 +3271,11 @@ window.__ModuleLoader__.load({
          * @param {number} size
          * @param {number[]} accent
          * @param {number} gemR
-         * @param {number} ringOut
          * @param {number} dormant
          */
-        drawBackdrop(context, center, size, accent, gemR, ringOut, dormant) {
+        drawBackdrop(context, center, size, accent, gemR, dormant) {
           context.save()
           context.translate(center, center)
-          // A soft contact shadow keeps the gem readable on a light page.
-          const shadow = context.createRadialGradient(0, 0, ringOut * 0.55, 0, 0, ringOut * 1.65)
-          shadow.addColorStop(0, 'rgba(8, 16, 36, 0.16)')
-          shadow.addColorStop(0.65, 'rgba(8, 16, 36, 0.05)')
-          shadow.addColorStop(1, 'rgba(8, 16, 36, 0)')
-          context.fillStyle = shadow
-          context.beginPath()
-          context.arc(0, 0, ringOut * 1.65, 0, TAU)
-          context.fill()
-
           // The aura: wide, soft, and slightly stronger while the orb has energy.
           const glowColor = this.mood === 'alert' ? [255, 104, 96] : accent
           const glow = context.createRadialGradient(0, 0, gemR * 0.35, 0, 0, size * 0.5)
