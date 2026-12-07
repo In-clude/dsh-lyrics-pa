@@ -614,6 +614,15 @@ export function LyricsSettings(props) {
       h('span', null, translate('settings.advancedMode')),
     ),
     h('div', { className: 'lyrics-note' }, translate('settings.advancedModeHint')),
+    h('label', { className: 'lyrics-field lyrics-check' },
+      h('input', {
+        type: 'checkbox',
+        checked: settings.autoStartVoice,
+        onChange: (event) => update({ autoStartVoice: event.target.checked }),
+      }),
+      h('span', null, translate('settings.autoStartVoice')),
+    ),
+    h('div', { className: 'lyrics-note' }, translate('settings.autoStartVoiceHint')),
     h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.asr')),
       h('select', {
         value: settings.asrEngine,

@@ -28,6 +28,7 @@ export const DEFAULTS = {
   bargeIn: true,
   bargeSensitivity: 'medium',
   advancedMode: true,
+  autoStartVoice: false,
   prompt: '',
 }
 
@@ -62,6 +63,8 @@ export function normalizeSettings(raw) {
   if (typeof source.bargeIn === 'boolean') next.bargeIn = source.bargeIn
   // Missing for settings saved before the Lyrics view existed: default on.
   if (typeof source.advancedMode === 'boolean') next.advancedMode = source.advancedMode
+  // Opt-in: opening the view must not grab the microphone unless asked for.
+  if (typeof source.autoStartVoice === 'boolean') next.autoStartVoice = source.autoStartVoice
   return next
 }
 

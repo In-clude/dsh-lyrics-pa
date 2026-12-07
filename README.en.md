@@ -27,7 +27,7 @@ Built for DSH `0.2.2-rc.5`; after installing, click the **Voice** sapphire orb b
 Advanced mode is on by default, so each session gets a **Lyrics** tab. In that view:
 
 - The Lyrics orb stays in the center of the main area; click it to start, resume, or close voice mode.
-- Entering the view asks for the microphone and starts voice mode automatically. The browser permission prompt appears on first use; failures show one line under the orb.
+- Entering the view does not start voice mode by default; turn on **Start voice when opening the view** in Settings to have it ask for the microphone and start voice mode automatically (off by default). The browser permission prompt appears on first use; failures show one line under the orb.
 - The standard composer is kept; the voice orb below it fades out and collapses.
 - The conversation record occupies a quarter of the main area and keeps only your input and the shortest model reply (at most 100 characters). Reasoning, tool calls, commands, and context rows are hidden.
 - Turn **Advanced mode** off in **Settings → Lyrics** to remove the tab. If the view is open it falls back to Chat and the dock below the composer takes voice mode back.
@@ -48,7 +48,8 @@ All options live in **Sidebar → Settings → Lyrics** (the section with the wa
 
 - Speech recognition / speech synthesis engines, the DeepSeek voice (Stella / Tide), the system voice and speaking rate (system voice only)
 - **Orb preview**: pick idle, listening, thinking, or speaking by hand; the live orb follows the voice loop on its own
-- **Advanced mode (on by default)**: shows the Lyrics conversation view; entering it starts voice mode, centers the orb, and limits the record to a quarter-height transcript with your input and at most 100 characters of each model reply
+- **Advanced mode (on by default)**: shows the Lyrics conversation view; the orb is centered and the record is a quarter-height transcript with your input and at most 100 characters of each model reply
+- **Start voice when opening the view (off by default)**: when on, entering the Lyrics view asks for the microphone and starts voice mode; when off, the view only shows the orb until you click it
 - Local recognition language (SenseVoice only), reading style (speak while generating / read only the final reply)
 - Whether interruptions are allowed and how sensitive they are, and whether listening resumes after a reply
 - **Voice prompt**: the instructions voice mode inserts into the system prompt are editable; **Save prompt** applies them from the next turn, and **Restore default** returns to the built-in version
@@ -75,7 +76,7 @@ Changes take effect immediately and are stored on this machine (`localStorage`);
 - Whether background work really runs in parallel depends on whether `subagent` / `subagent_fork` are visible in the current preset (this machine defaults to `maxDepth=1` and at most 8 concurrent subagents).
 - Voice mode is a soft prompt constraint, not a strict character limit. Reading aloud uses only the part before a standalone `---` line; details after the separator never reach TTS. The `/voice` command lines (including fault notices) stay in the conversation but never enter the model context.
 - The voice icon shows only one status line: transient hints such as "Noted" or "Didn't catch that" fade in over the "Voice / Lyrics" label and restore it after a few seconds, so they never take a line of their own. Only when the command channel is unavailable (for example after a disconnect) do fault notices fall back to the space under the icon.
-- Advanced mode is on by default. Entering the Lyrics view asks for the microphone and starts voice mode; the record shows only user text and model replies trimmed to 100 characters, with no reasoning, tool calls, or command rows.
+- Advanced mode is on by default. The Lyrics view does not start the microphone unless **Start voice when opening the view** is on (off by default); the record shows only user text and model replies trimmed to 100 characters, with no reasoning, tool calls, or command rows.
 - The orb honors `prefers-reduced-motion`: with reduced motion enabled, it holds a still frame of the current face instead of breathing and flowing.
 - A hidden page pauses only the microphone: playback continues after you switch away, but interruptions are unavailable during that time, and listening resumes automatically when you return.
 - Opening voice mode in several tabs at once makes them cancel each other's mode; use it in one tab only.

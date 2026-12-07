@@ -187,7 +187,9 @@ window.__ModuleLoader__.load({
           'settings.orb': '形象预览',
           'settings.orbHint': '闲置、倾听、思考、说话四种状态；语音对话时自动切换。',
           'settings.advancedMode': '高级模式',
-          'settings.advancedModeHint': '默认开启。进入 Lyrics 视图会自动请求麦克风并开启语音；记录区只保留你的输入和不超过 100 字的最简回复，高度为主区的四分之一，输入框下方的形象会淡出。',
+          'settings.advancedModeHint': '默认开启。开启后会话顶部出现 Lyrics 标签；记录区只保留你的输入和不超过 100 字的最简回复，高度为主区的四分之一，输入框下方的形象会淡出。',
+          'settings.autoStartVoice': '进入视图自动开启语音',
+          'settings.autoStartVoiceHint': '默认关闭。开启后进入 Lyrics 视图会立即请求麦克风并开启语音模式；关闭时进入视图只显示形象，点一下形象才开始（首次仍会弹浏览器权限）。',
           'view.transcript': '对话记录',
           'orb.idle': '闲置',
           'orb.listening': '倾听',
@@ -295,7 +297,9 @@ window.__ModuleLoader__.load({
           'settings.orb': 'Orb preview',
           'settings.orbHint': 'Idle, listening, thinking, and speaking; it follows the voice loop automatically.',
           'settings.advancedMode': 'Advanced mode',
-          'settings.advancedModeHint': 'On by default. Entering the Lyrics view asks for the microphone and starts voice mode; the transcript keeps only your input and replies trimmed to 100 characters at a quarter of the main area, and the orb below the composer fades out.',
+          'settings.advancedModeHint': 'On by default. When on, each session shows a Lyrics tab; the transcript keeps only your input and replies trimmed to 100 characters at a quarter of the main area, and the orb below the composer fades out.',
+          'settings.autoStartVoice': 'Start voice when opening the view',
+          'settings.autoStartVoiceHint': 'Off by default. When on, entering the Lyrics view asks for the microphone and starts voice mode; when off, the view only shows the orb until you click it (the browser still asks for permission on first use).',
           'view.transcript': 'Transcript',
           'orb.idle': 'Idle',
           'orb.listening': 'Listening',
@@ -1227,6 +1231,15 @@ window.__ModuleLoader__.load({
             h('span', null, translate('settings.advancedMode')),
           ),
           h('div', { className: 'lyrics-note' }, translate('settings.advancedModeHint')),
+          h('label', { className: 'lyrics-field lyrics-check' },
+            h('input', {
+              type: 'checkbox',
+              checked: settings.autoStartVoice,
+              onChange: (event) => update({ autoStartVoice: event.target.checked }),
+            }),
+            h('span', null, translate('settings.autoStartVoice')),
+          ),
+          h('div', { className: 'lyrics-note' }, translate('settings.autoStartVoiceHint')),
           h('label', { className: 'lyrics-field' }, h('span', null, translate('settings.asr')),
             h('select', {
               value: settings.asrEngine,
@@ -1393,7 +1406,8 @@ window.__ModuleLoader__.load({
         )
         const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
 
-        // Entering the view arms voice once. enable() and resume() are idempotent, so
+        // Entering the view arms voice once, and only when the "start voice when
+        // opening the view" setting is on. enable() and resume() are idempotent, so
         // the 240 ms overlap with the dock seat cannot double-start the microphone.
         const opened = React.useRef(false)
         React.useEffect(() => {
@@ -1402,10 +1416,13 @@ window.__ModuleLoader__.load({
           const engine = engineRef.current
           if (engine === null) return undefined
           const current = engine.snapshot()
-          if (!current.enabled) void engine.enable()
-          else if (current.phase === 'idle') void engine.resume()
+          if (!current.enabled) {
+            // Off by default: the view shows the orb and waits for a click.
+            if (store.getSnapshot().settings.autoStartVoice !== true) return undefined
+            void engine.enable()
+          } else if (current.phase === 'idle') void engine.resume()
           return undefined
-        }, [engineRef])
+        }, [engineRef, store])
 
         // The composer dock reads this set to fade its own orb out for this Session.
         React.useLayoutEffect(() => {
@@ -1706,6 +1723,7 @@ window.__ModuleLoader__.load({
         bargeIn: true,
         bargeSensitivity: 'medium',
         advancedMode: true,
+        autoStartVoice: false,
         prompt: '',
       }
 
@@ -1740,6 +1758,8 @@ window.__ModuleLoader__.load({
         if (typeof source.bargeIn === 'boolean') next.bargeIn = source.bargeIn
         // Missing for settings saved before the Lyrics view existed: default on.
         if (typeof source.advancedMode === 'boolean') next.advancedMode = source.advancedMode
+        // Opt-in: opening the view must not grab the microphone unless asked for.
+        if (typeof source.autoStartVoice === 'boolean') next.autoStartVoice = source.autoStartVoice
         return next
       }
 

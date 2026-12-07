@@ -64,7 +64,8 @@ export function LyricsView(props) {
   )
   const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
 
-  // Entering the view arms voice once. enable() and resume() are idempotent, so
+  // Entering the view arms voice once, and only when the "start voice when
+  // opening the view" setting is on. enable() and resume() are idempotent, so
   // the 240 ms overlap with the dock seat cannot double-start the microphone.
   const opened = React.useRef(false)
   React.useEffect(() => {
@@ -73,10 +74,13 @@ export function LyricsView(props) {
     const engine = engineRef.current
     if (engine === null) return undefined
     const current = engine.snapshot()
-    if (!current.enabled) void engine.enable()
-    else if (current.phase === 'idle') void engine.resume()
+    if (!current.enabled) {
+      // Off by default: the view shows the orb and waits for a click.
+      if (store.getSnapshot().settings.autoStartVoice !== true) return undefined
+      void engine.enable()
+    } else if (current.phase === 'idle') void engine.resume()
     return undefined
-  }, [engineRef])
+  }, [engineRef, store])
 
   // The composer dock reads this set to fade its own orb out for this Session.
   React.useLayoutEffect(() => {

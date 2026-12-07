@@ -64,6 +64,8 @@ export interface Settings {
   bargeSensitivity: 'low' | 'medium' | 'high'
   /** Whether the Lyrics conversation view is registered; defaults on. */
   advancedMode: boolean
+  /** Whether entering the Lyrics view starts voice mode; defaults off. */
+  autoStartVoice: boolean
   /** Custom voice-mode guidance; empty means the host default applies. */
   prompt: string
 }
