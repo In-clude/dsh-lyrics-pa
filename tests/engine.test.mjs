@@ -164,6 +164,57 @@ test('the engine leaves speaking when the speech queue drains', () => {
   assert.equal(engine.snapshot().speaking, false)
 })
 
+test('a new message stops the reply that is still being read out', () => {
+  const { engine, spoken } = harness({ running: true })
+  engine.onChat({ partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。' }] }, nodes: [user(1)] })
+  assert.deepEqual(spoken, ['我正在读这一段。'])
+  engine.setPhase('speaking')
+  engine.speaker.busy = true
+  engine.speaker.items = [{ text: '后面还有一句。' }]
+
+  // The Host accepted the new prompt while the old answer was still playing.
+  engine.onSession({ running: true, pending: 1 })
+  assert.equal(engine.speaker.busy, false)
+  assert.deepEqual(engine.speaker.items, [])
+  assert.equal(engine.snapshot().speaking, false)
+  assert.equal(engine.snapshot().phase, 'listening')
+
+  // That turn keeps streaming; it must not start talking over the new message.
+  engine.onChat({
+    partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。后面还有一句。' }] },
+    nodes: [user(1)],
+  })
+  assert.deepEqual(spoken, ['我正在读这一段。'])
+})
+
+test('a steered message stops the queue but keeps its own answer speakable', () => {
+  const { engine, spoken } = harness({ running: true })
+  engine.onChat({ partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。' }] }, nodes: [user(1)] })
+  assert.deepEqual(spoken, ['我正在读这一段。'])
+  engine.setPhase('speaking')
+  engine.speaker.busy = true
+  engine.speaker.items = [{ text: '后面还有一句。' }]
+
+  // "Steer" puts the new message into the running turn instead of after it.
+  engine.onSession({ running: true, pending: 1, steering: true })
+  assert.equal(engine.speaker.busy, false)
+  assert.deepEqual(engine.speaker.items, [])
+
+  // That turn now answers the steer, so its new text is still read out.
+  engine.onChat({
+    partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。换个方向，我改成这样做。' }] },
+    nodes: [user(1)],
+  })
+  assert.deepEqual(spoken, ['我正在读这一段。', '换个方向，我改成这样做。'])
+})
+
+test('a new message sent while nothing is read leaves the next reply speakable', () => {
+  const { engine, spoken } = harness({ running: true })
+  engine.onSession({ running: true, pending: 1 })
+  engine.onChat({ partial: undefined, nodes: [user(1), assistant(1, '这是新回答。')] })
+  assert.deepEqual(spoken, ['这是新回答。'])
+})
+
 test('a second utterance starts after the first one ends', async () => {
   const { engine } = harness()
   engine.engines = { asr: 'sensevoice', tts: 'system' }

@@ -16,7 +16,7 @@ import { DICT } from './dict.js'
 import { orbStateOf } from './orb.js'
 import { VoiceOrb } from './orbview.js'
 import { compactTranscript } from './transcript.js'
-import { toggleVoice, useVoice } from './ui.js'
+import { newestSubmissionIsSteering, toggleVoice, useVoice } from './ui.js'
 
 /** @typedef {import('./types.js').EngineActions} EngineActions */
 /** @typedef {import('./types.js').Store} Store */
@@ -57,12 +57,13 @@ export function LyricsView(props) {
   const nodes = useChat(snapshot => snapshot.legacy.nodes)
   const running = useSession(snapshot => snapshot.running)
   const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
+  const steering = useSession(newestSubmissionIsSteering)
   const blank = useSession(snapshot => snapshot.blank)
   const translate = React.useCallback(
     (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
     [props.t],
   )
-  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
+  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, steering, blank })
 
   // Entering the view arms voice once, and only when the "start voice when
   // opening the view" setting is on. enable() and resume() are idempotent, so

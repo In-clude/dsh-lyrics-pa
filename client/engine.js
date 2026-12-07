@@ -546,6 +546,10 @@ export class VoiceEngine {
       if (Number.isFinite(interrupted)) this.suppressed.add(/** @type {number} */ (interrupted))
     }
     this.speaker.stop()
+    // Sentences the interrupted reply queued while the user was talking belong
+    // to the answer that is being replaced, so they die with it instead of
+    // being flushed back into the queue once this turn listens again.
+    this.deferred = []
     this.submit(value)
   }
 
@@ -820,16 +824,43 @@ export class VoiceEngine {
 
   /**
    * Mirror the Session run state for the presence badge.
-   * @param {{ running?: boolean, pending?: number }} session
+   * @param {{ running?: boolean, pending?: number, steering?: boolean }} session
    * @returns {void}
    */
   onSession(session) {
     const running = Boolean(session?.running)
     const pending = Number(session?.pending ?? 0)
     const changed = running !== this.running || pending !== this.pending
+    // A prompt the Host just accepted means the user has moved on: whatever the
+    // previous reply is still saying stops now, even when this message has to
+    // wait in the queue behind the turn that is generating it.
+    const queued = pending > this.pending
     this.running = running
     this.pending = pending
+    if (queued) this.interruptForNewMessage(session?.steering === true)
     if (changed) this.emit()
+  }
+
+  /**
+   * Silence playback the instant the user sends a new message. The queue is
+   * emptied rather than paused, so the interrupted answer never resumes.
+   * @param {boolean} steering Whether the new message was steered into the
+   * running turn: that turn then produces the answer the user just asked for, so
+   * only its already-queued speech is dropped. Otherwise the turn is superseded,
+   * and its remaining streaming text is suppressed too, or the next delta would
+   * start it talking again.
+   * @returns {void}
+   */
+  interruptForNewMessage(steering) {
+    const interrupted = this.chat.partial?.turn
+    // A sentence may sit in the queue while nothing is audible (the gap between
+    // two items); that queued work still counts as speech to stop.
+    const reading = this.speaker.busy || this.speaker.paused || this.speaker.items.length > 0
+    if (!reading && this.deferred.length === 0) return
+    if (!steering && reading && Number.isFinite(interrupted)) this.suppressed.add(/** @type {number} */ (interrupted))
+    this.deferred = []
+    this.speaker.stop()
+    if (this.phase === 'speaking') this.setPhase(this.suspended ? 'paused' : 'listening')
   }
 
   /**
