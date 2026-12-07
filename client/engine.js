@@ -824,39 +824,44 @@ export class VoiceEngine {
 
   /**
    * Mirror the Session run state for the presence badge.
-   * @param {{ running?: boolean, pending?: number, steering?: boolean }} session
+   * @param {{ running?: boolean, pending?: number, placement?: string }} session
    * @returns {void}
    */
   onSession(session) {
     const running = Boolean(session?.running)
     const pending = Number(session?.pending ?? 0)
     const changed = running !== this.running || pending !== this.pending
-    // A prompt the Host just accepted means the user has moved on: whatever the
-    // previous reply is still saying stops now, even when this message has to
-    // wait in the queue behind the turn that is generating it.
-    const queued = pending > this.pending
+    // A prompt the Host just accepted is only a receipt: the placement says
+    // whether its content went out now or is merely waiting behind this turn.
+    const sent = pending > this.pending
     this.running = running
     this.pending = pending
-    if (queued) this.interruptForNewMessage(session?.steering === true)
+    if (sent) this.interruptForNewMessage(String(session?.placement ?? ''))
     if (changed) this.emit()
   }
 
   /**
-   * Silence playback the instant the user sends a new message. The queue is
-   * emptied rather than paused, so the interrupted answer never resumes.
-   * @param {boolean} steering Whether the new message was steered into the
-   * running turn: that turn then produces the answer the user just asked for, so
-   * only its already-queued speech is dropped. Otherwise the turn is superseded,
-   * and its remaining streaming text is suppressed too, or the next delta would
-   * start it talking again.
+   * Silence playback when a message the user just sent is delivered right away:
+   * `transcript` starts a new turn immediately, `steering` is injected into the
+   * running one. A `queued` submission only waits behind the running turn, so
+   * the answer that is being read out finishes first instead of being cut off.
+   * The queue is emptied rather than paused, so the interrupted answer never
+   * resumes.
+   * @param {string} placement The surface the new prompt was sent to.
    * @returns {void}
    */
-  interruptForNewMessage(steering) {
+  interruptForNewMessage(placement) {
+    if (placement !== 'transcript' && placement !== 'steering') return
+    const steering = placement === 'steering'
     const interrupted = this.chat.partial?.turn
     // A sentence may sit in the queue while nothing is audible (the gap between
     // two items); that queued work still counts as speech to stop.
     const reading = this.speaker.busy || this.speaker.paused || this.speaker.items.length > 0
     if (!reading && this.deferred.length === 0) return
+    // A steered message makes the running turn answer the new question, so only
+    // its already-queued speech is dropped. A new turn supersedes the old one:
+    // its remaining streaming text is suppressed too, or the next delta would
+    // start it talking again.
     if (!steering && reading && Number.isFinite(interrupted)) this.suppressed.add(/** @type {number} */ (interrupted))
     this.deferred = []
     this.speaker.stop()
