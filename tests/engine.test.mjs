@@ -46,9 +46,14 @@ function tick() {
   return new Promise(resolve => setTimeout(resolve, 0))
 }
 
-/** One user echo. */
-function user(turn) {
-  return { kind: 'user', turn, step: 0, blocks: [] }
+/** One delivered human message; `time` follows the turn so a later one looks newer. */
+function user(turn, time = turn) {
+  return { kind: 'user', turn, step: 0, time, blocks: [] }
+}
+
+/** One human message injected into the running turn instead of after it. */
+function steering(time = 1) {
+  return { kind: 'steering', seq: time, time, blocks: [] }
 }
 
 /** One assistant text node. */
@@ -164,7 +169,7 @@ test('the engine leaves speaking when the speech queue drains', () => {
   assert.equal(engine.snapshot().speaking, false)
 })
 
-test('a message that goes straight into the conversation stops the reply being read', () => {
+test('a message that reaches the conversation stops the reply being read', () => {
   const { engine, spoken } = harness({ running: true })
   engine.onChat({ partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。' }] }, nodes: [user(1)] })
   assert.deepEqual(spoken, ['我正在读这一段。'])
@@ -172,8 +177,11 @@ test('a message that goes straight into the conversation stops the reply being r
   engine.speaker.busy = true
   engine.speaker.items = [{ text: '后面还有一句。' }]
 
-  // The Host accepted the new prompt and its content went straight in.
-  engine.onSession({ running: true, pending: 1, placement: 'transcript' })
+  // The new message is delivered while the previous answer is still playing.
+  engine.onChat({
+    partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。' }] },
+    nodes: [user(1), user(2, 2)],
+  })
   assert.equal(engine.speaker.busy, false)
   assert.deepEqual(engine.speaker.items, [])
   assert.equal(engine.snapshot().speaking, false)
@@ -182,12 +190,12 @@ test('a message that goes straight into the conversation stops the reply being r
   // That turn keeps streaming; it must not start talking over the new message.
   engine.onChat({
     partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。后面还有一句。' }] },
-    nodes: [user(1)],
+    nodes: [user(1), user(2, 2)],
   })
   assert.deepEqual(spoken, ['我正在读这一段。'])
 })
 
-test('a queued message leaves the reply being read out alone', () => {
+test('a queued message interrupts nothing until its turn actually starts', () => {
   const { engine, spoken } = harness({ running: true })
   engine.onChat({ partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。' }] }, nodes: [user(1)] })
   assert.deepEqual(spoken, ['我正在读这一段。'])
@@ -195,18 +203,23 @@ test('a queued message leaves the reply being read out alone', () => {
   engine.speaker.busy = true
   engine.speaker.items = [{ text: '后面还有一句。' }]
 
-  // Queued content waits behind the running turn, so its receipt interrupts nothing.
-  engine.onSession({ running: true, pending: 1, placement: 'queued' })
+  // A receipt that only waits behind the running turn is not a send.
+  engine.onSession({ running: true, pending: 1 })
   assert.equal(engine.speaker.busy, true)
-  assert.deepEqual(engine.speaker.items, [{ text: '后面还有一句。' }])
   assert.equal(engine.snapshot().phase, 'speaking')
 
-  // The running turn keeps being read to the end.
+  // The running turn is still read, and its remaining text is read too.
   engine.onChat({
     partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。后面还有一句。' }] },
     nodes: [user(1)],
   })
   assert.deepEqual(spoken, ['我正在读这一段。', '后面还有一句。'])
+  assert.equal(engine.speaker.busy, true)
+
+  // Once its turn starts, the old reply's tail stops playing.
+  engine.onChat({ partial: undefined, nodes: [user(1), user(2, 2)] })
+  assert.equal(engine.speaker.busy, false)
+  assert.deepEqual(engine.speaker.items, [])
 })
 
 test('a steered message stops the queue but keeps its own answer speakable', () => {
@@ -217,22 +230,24 @@ test('a steered message stops the queue but keeps its own answer speakable', () 
   engine.speaker.busy = true
   engine.speaker.items = [{ text: '后面还有一句。' }]
 
-  // "Steer" injects the new message into the running turn instead of after it.
-  engine.onSession({ running: true, pending: 1, placement: 'steering' })
+  // A steering message is injected into the running turn instead of after it.
+  engine.onChat({
+    partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。' }] },
+    nodes: [user(1), steering(2)],
+  })
   assert.equal(engine.speaker.busy, false)
   assert.deepEqual(engine.speaker.items, [])
 
   // That turn now answers the steer, so its new text is still read out.
   engine.onChat({
     partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读这一段。换个方向，我改成这样做。' }] },
-    nodes: [user(1)],
+    nodes: [user(1), steering(2)],
   })
   assert.deepEqual(spoken, ['我正在读这一段。', '换个方向，我改成这样做。'])
 })
 
-test('a new message sent while nothing is read leaves the next reply speakable', () => {
+test('a new message that arrives while nothing is read leaves its reply speakable', () => {
   const { engine, spoken } = harness({ running: true })
-  engine.onSession({ running: true, pending: 1, placement: 'transcript' })
   engine.onChat({ partial: undefined, nodes: [user(1), assistant(1, '这是新回答。')] })
   assert.deepEqual(spoken, ['这是新回答。'])
 })

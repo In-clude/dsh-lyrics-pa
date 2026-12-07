@@ -158,22 +158,8 @@ function options(values, translate) {
 
 /**
  * The chat projection plus the Session facts a seat mirrors onto the engine.
- * @typedef {import('./types.js').ChatSnapshot & { running: boolean, pending: number, placement: string, blank: boolean }} VoiceView
+ * @typedef {import('./types.js').ChatSnapshot & { running: boolean, pending: number, blank: boolean }} VoiceView
  */
-
-/**
- * The surface the newest accepted prompt was sent to. The placement is fixed
- * when the submission starts, so it is readable before the message reaches the
- * conversation: `transcript` went straight in, `steering` was injected into the
- * running turn, and `queued` is only waiting behind that turn.
- * @param {{ pendingSubmissions: readonly { placement: string }[] }} snapshot
- * @returns {string}
- */
-export function newestSubmissionPlacement(snapshot) {
-  const pending = Array.isArray(snapshot?.pendingSubmissions) ? snapshot.pendingSubmissions : []
-  const newest = pending.length > 0 ? pending[pending.length - 1] : undefined
-  return typeof newest?.placement === 'string' ? newest.placement : ''
-}
 
 /**
  * Bind one seat to the Session's shared engine: the first seat creates it, any
@@ -237,8 +223,8 @@ export function useVoice(props, view, options) {
   }, [sessionId])
 
   React.useEffect(() => {
-    engineRef.current?.onSession({ running: view.running, pending: view.pending, placement: view.placement })
-  }, [view.running, view.pending, view.placement])
+    engineRef.current?.onSession({ running: view.running, pending: view.pending })
+  }, [view.running, view.pending])
 
   React.useEffect(() => {
     engineRef.current?.onChat({ partial: view.partial, nodes: view.nodes })
@@ -291,13 +277,12 @@ export function LyricsHeroButton(props) {
   const nodes = useChat(snapshot => snapshot.legacy.nodes)
   const running = useSession(snapshot => snapshot.running)
   const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
-  const placement = useSession(newestSubmissionPlacement)
   const blank = useSession(snapshot => snapshot.blank)
   const translate = React.useCallback(
     (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
     [props.t],
   )
-  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, placement, blank }, { startScreen: true })
+  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank }, { startScreen: true })
   const active = snap.enabled
   const phase = snap.phase
   const label = active ? translate('phase.' + phase) : translate('open')
@@ -419,13 +404,12 @@ function LyricsPresenceBody(props) {
   const nodes = useChat(snapshot => snapshot.legacy.nodes)
   const running = useSession(snapshot => snapshot.running)
   const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
-  const placement = useSession(newestSubmissionPlacement)
   const blank = useSession(snapshot => snapshot.blank)
   const translate = React.useCallback(
     (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
     [props.t],
   )
-  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, placement, blank })
+  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
 
   const phase = snap.phase
   const active = snap.enabled

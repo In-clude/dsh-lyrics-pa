@@ -775,22 +775,8 @@ window.__ModuleLoader__.load({
 
       /**
        * The chat projection plus the Session facts a seat mirrors onto the engine.
-       * @typedef {import('./types.js').ChatSnapshot & { running: boolean, pending: number, placement: string, blank: boolean }} VoiceView
+       * @typedef {import('./types.js').ChatSnapshot & { running: boolean, pending: number, blank: boolean }} VoiceView
        */
-
-      /**
-       * The surface the newest accepted prompt was sent to. The placement is fixed
-       * when the submission starts, so it is readable before the message reaches the
-       * conversation: `transcript` went straight in, `steering` was injected into the
-       * running turn, and `queued` is only waiting behind that turn.
-       * @param {{ pendingSubmissions: readonly { placement: string }[] }} snapshot
-       * @returns {string}
-       */
-      function newestSubmissionPlacement(snapshot) {
-        const pending = Array.isArray(snapshot?.pendingSubmissions) ? snapshot.pendingSubmissions : []
-        const newest = pending.length > 0 ? pending[pending.length - 1] : undefined
-        return typeof newest?.placement === 'string' ? newest.placement : ''
-      }
 
       /**
        * Bind one seat to the Session's shared engine: the first seat creates it, any
@@ -854,8 +840,8 @@ window.__ModuleLoader__.load({
         }, [sessionId])
 
         React.useEffect(() => {
-          engineRef.current?.onSession({ running: view.running, pending: view.pending, placement: view.placement })
-        }, [view.running, view.pending, view.placement])
+          engineRef.current?.onSession({ running: view.running, pending: view.pending })
+        }, [view.running, view.pending])
 
         React.useEffect(() => {
           engineRef.current?.onChat({ partial: view.partial, nodes: view.nodes })
@@ -908,13 +894,12 @@ window.__ModuleLoader__.load({
         const nodes = useChat(snapshot => snapshot.legacy.nodes)
         const running = useSession(snapshot => snapshot.running)
         const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
-        const placement = useSession(newestSubmissionPlacement)
         const blank = useSession(snapshot => snapshot.blank)
         const translate = React.useCallback(
           (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
           [props.t],
         )
-        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, placement, blank }, { startScreen: true })
+        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank }, { startScreen: true })
         const active = snap.enabled
         const phase = snap.phase
         const label = active ? translate('phase.' + phase) : translate('open')
@@ -1036,13 +1021,12 @@ window.__ModuleLoader__.load({
         const nodes = useChat(snapshot => snapshot.legacy.nodes)
         const running = useSession(snapshot => snapshot.running)
         const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
-        const placement = useSession(newestSubmissionPlacement)
         const blank = useSession(snapshot => snapshot.blank)
         const translate = React.useCallback(
           (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
           [props.t],
         )
-        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, placement, blank })
+        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
 
         const phase = snap.phase
         const active = snap.enabled
@@ -1353,7 +1337,7 @@ window.__ModuleLoader__.load({
         )
       }
 
-      Object.assign(exports, { initialSnapshot, newestSubmissionPlacement, useVoice, toggleVoice, LyricsHeroButton, LyricsPresence, injectStyles, LyricsSectionIcon, LyricsSettings })
+      Object.assign(exports, { initialSnapshot, useVoice, toggleVoice, LyricsHeroButton, LyricsPresence, injectStyles, LyricsSectionIcon, LyricsSettings })
     })
     modules.set('view', (exports) => {
       // @ts-check
@@ -1374,7 +1358,7 @@ window.__ModuleLoader__.load({
       const { orbStateOf } = __require('orb')
       const { VoiceOrb } = __require('orbview')
       const { compactTranscript } = __require('transcript')
-      const { newestSubmissionPlacement, toggleVoice, useVoice } = __require('ui')
+      const { toggleVoice, useVoice } = __require('ui')
 
       /** @typedef {import('./types.js').EngineActions} EngineActions */
       /** @typedef {import('./types.js').Store} Store */
@@ -1415,13 +1399,12 @@ window.__ModuleLoader__.load({
         const nodes = useChat(snapshot => snapshot.legacy.nodes)
         const running = useSession(snapshot => snapshot.running)
         const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
-        const placement = useSession(newestSubmissionPlacement)
         const blank = useSession(snapshot => snapshot.blank)
         const translate = React.useCallback(
           (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
           [props.t],
         )
-        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, placement, blank })
+        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
 
         // Entering the view arms voice once, and only when the "start voice when
         // opening the view" setting is on. enable() and resume() are idempotent, so
@@ -1907,6 +1890,8 @@ window.__ModuleLoader__.load({
           this.epochTurn = 0
           this.submitted = false
           this.startedBlank = options.blankSession === true
+          /** Delivery time of the newest human message already seen in the projection. */
+          this.userMessageTime = 0
           this.spoken = /** @type {Map<string, { spoken: number }>} */ (new Map())
           this.truncated = /** @type {Set<string>} */ (new Set())
           this.suppressed = /** @type {Set<number>} */ (new Set())
@@ -1968,6 +1953,7 @@ window.__ModuleLoader__.load({
         init(chat) {
           this.applyChat(chat)
           this.epochTurn = this.maxTurn()
+          this.userMessageTime = this.newestMessageTime()
           this.emit()
           void this.actions.refreshStatus(this.sessionId)
         }
@@ -2577,7 +2563,10 @@ window.__ModuleLoader__.load({
           // projection at start-up made it look like late-loaded history.
           if (!this.submitted && !this.startedBlank && this.epochTurn === 0 && this.maxTurn() > 0) {
             this.epochTurn = this.maxTurn()
+            // History is not a message the user just sent.
+            this.userMessageTime = this.newestMessageTime()
           }
+          this.noteNewMessage()
           const partial = this.chat.partial
           const nodes = Array.isArray(this.chat.nodes) ? this.chat.nodes.slice(-60) : []
           if (this.settings.speakMode !== 'final') {
@@ -2664,44 +2653,75 @@ window.__ModuleLoader__.load({
 
         /**
          * Mirror the Session run state for the presence badge.
-         * @param {{ running?: boolean, pending?: number, placement?: string }} session
+         * @param {{ running?: boolean, pending?: number }} session
          * @returns {void}
          */
         onSession(session) {
           const running = Boolean(session?.running)
           const pending = Number(session?.pending ?? 0)
           const changed = running !== this.running || pending !== this.pending
-          // A prompt the Host just accepted is only a receipt: the placement says
-          // whether its content went out now or is merely waiting behind this turn.
-          const sent = pending > this.pending
           this.running = running
           this.pending = pending
-          if (sent) this.interruptForNewMessage(String(session?.placement ?? ''))
           if (changed) this.emit()
         }
 
         /**
-         * Silence playback when a message the user just sent is delivered right away:
-         * `transcript` starts a new turn immediately, `steering` is injected into the
-         * running one. A `queued` submission only waits behind the running turn, so
-         * the answer that is being read out finishes first instead of being cut off.
-         * The queue is emptied rather than paused, so the interrupted answer never
-         * resumes.
-         * @param {string} placement The surface the new prompt was sent to.
+         * Delivery time of the newest human input in the projection. User and steering
+         * messages carry the host clock of the event, so older history loaded later
+         * never looks newer than what is already known.
+         * @returns {number}
+         */
+        newestMessageTime() {
+          const nodes = Array.isArray(this.chat?.nodes) ? this.chat.nodes : []
+          let newest = 0
+          for (const node of nodes) {
+            if (node?.kind !== 'user' && node?.kind !== 'steering') continue
+            const time = Number(node.time)
+            if (Number.isFinite(time) && time > newest) newest = time
+          }
+          return newest
+        }
+
+        /**
+         * React to a message the user just sent once its content is actually
+         * delivered: the projection gains a new `user` node when a new turn starts and
+         * a `steering` node when the message is injected into the running turn. The
+         * receipt that can precede delivery — a pending submission waiting behind the
+         * running turn — is not a send, so it interrupts nothing.
          * @returns {void}
          */
-        interruptForNewMessage(placement) {
-          if (placement !== 'transcript' && placement !== 'steering') return
-          const steering = placement === 'steering'
+        noteNewMessage() {
+          const nodes = Array.isArray(this.chat?.nodes) ? this.chat.nodes : []
+          let newest = this.userMessageTime
+          let steering = false
+          for (const node of nodes) {
+            if (node?.kind !== 'user' && node?.kind !== 'steering') continue
+            const time = Number(node.time)
+            if (!Number.isFinite(time) || time <= newest) continue
+            newest = time
+            steering = node.kind === 'steering'
+          }
+          if (newest <= this.userMessageTime) return
+          this.userMessageTime = newest
+          this.interruptForNewMessage(steering)
+        }
+
+        /**
+         * Silence playback when the user's new message is delivered. The queue is
+         * emptied rather than paused, so the interrupted answer never resumes.
+         * @param {boolean} steering Whether the message was injected into the running
+         * turn: that turn then answers the new question, so only its already-queued
+         * speech is dropped. Otherwise a new turn supersedes the old one, and its
+         * remaining streaming text is suppressed too, or the next delta would start it
+         * talking again.
+         * @returns {void}
+         */
+        interruptForNewMessage(steering) {
           const interrupted = this.chat.partial?.turn
           // A sentence may sit in the queue while nothing is audible (the gap between
           // two items); that queued work still counts as speech to stop.
           const reading = this.speaker.busy || this.speaker.paused || this.speaker.items.length > 0
           if (!reading && this.deferred.length === 0) return
-          // A steered message makes the running turn answer the new question, so only
-          // its already-queued speech is dropped. A new turn supersedes the old one:
-          // its remaining streaming text is suppressed too, or the next delta would
-          // start it talking again.
           if (!steering && reading && Number.isFinite(interrupted)) this.suppressed.add(/** @type {number} */ (interrupted))
           this.deferred = []
           this.speaker.stop()

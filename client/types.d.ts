@@ -123,6 +123,8 @@ export interface ChatNode {
   turn: number
   step: number
   blocks?: ChatBlock[]
+  /** Host event time in epoch ms; user and steering messages carry it. */
+  time?: number
 }
 
 /** The chat projection handed to the engine on every update. */

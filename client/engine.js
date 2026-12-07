@@ -67,6 +67,8 @@ export class VoiceEngine {
     this.epochTurn = 0
     this.submitted = false
     this.startedBlank = options.blankSession === true
+    /** Delivery time of the newest human message already seen in the projection. */
+    this.userMessageTime = 0
     this.spoken = /** @type {Map<string, { spoken: number }>} */ (new Map())
     this.truncated = /** @type {Set<string>} */ (new Set())
     this.suppressed = /** @type {Set<number>} */ (new Set())
@@ -128,6 +130,7 @@ export class VoiceEngine {
   init(chat) {
     this.applyChat(chat)
     this.epochTurn = this.maxTurn()
+    this.userMessageTime = this.newestMessageTime()
     this.emit()
     void this.actions.refreshStatus(this.sessionId)
   }
@@ -737,7 +740,10 @@ export class VoiceEngine {
     // projection at start-up made it look like late-loaded history.
     if (!this.submitted && !this.startedBlank && this.epochTurn === 0 && this.maxTurn() > 0) {
       this.epochTurn = this.maxTurn()
+      // History is not a message the user just sent.
+      this.userMessageTime = this.newestMessageTime()
     }
+    this.noteNewMessage()
     const partial = this.chat.partial
     const nodes = Array.isArray(this.chat.nodes) ? this.chat.nodes.slice(-60) : []
     if (this.settings.speakMode !== 'final') {
@@ -824,44 +830,75 @@ export class VoiceEngine {
 
   /**
    * Mirror the Session run state for the presence badge.
-   * @param {{ running?: boolean, pending?: number, placement?: string }} session
+   * @param {{ running?: boolean, pending?: number }} session
    * @returns {void}
    */
   onSession(session) {
     const running = Boolean(session?.running)
     const pending = Number(session?.pending ?? 0)
     const changed = running !== this.running || pending !== this.pending
-    // A prompt the Host just accepted is only a receipt: the placement says
-    // whether its content went out now or is merely waiting behind this turn.
-    const sent = pending > this.pending
     this.running = running
     this.pending = pending
-    if (sent) this.interruptForNewMessage(String(session?.placement ?? ''))
     if (changed) this.emit()
   }
 
   /**
-   * Silence playback when a message the user just sent is delivered right away:
-   * `transcript` starts a new turn immediately, `steering` is injected into the
-   * running one. A `queued` submission only waits behind the running turn, so
-   * the answer that is being read out finishes first instead of being cut off.
-   * The queue is emptied rather than paused, so the interrupted answer never
-   * resumes.
-   * @param {string} placement The surface the new prompt was sent to.
+   * Delivery time of the newest human input in the projection. User and steering
+   * messages carry the host clock of the event, so older history loaded later
+   * never looks newer than what is already known.
+   * @returns {number}
+   */
+  newestMessageTime() {
+    const nodes = Array.isArray(this.chat?.nodes) ? this.chat.nodes : []
+    let newest = 0
+    for (const node of nodes) {
+      if (node?.kind !== 'user' && node?.kind !== 'steering') continue
+      const time = Number(node.time)
+      if (Number.isFinite(time) && time > newest) newest = time
+    }
+    return newest
+  }
+
+  /**
+   * React to a message the user just sent once its content is actually
+   * delivered: the projection gains a new `user` node when a new turn starts and
+   * a `steering` node when the message is injected into the running turn. The
+   * receipt that can precede delivery — a pending submission waiting behind the
+   * running turn — is not a send, so it interrupts nothing.
    * @returns {void}
    */
-  interruptForNewMessage(placement) {
-    if (placement !== 'transcript' && placement !== 'steering') return
-    const steering = placement === 'steering'
+  noteNewMessage() {
+    const nodes = Array.isArray(this.chat?.nodes) ? this.chat.nodes : []
+    let newest = this.userMessageTime
+    let steering = false
+    for (const node of nodes) {
+      if (node?.kind !== 'user' && node?.kind !== 'steering') continue
+      const time = Number(node.time)
+      if (!Number.isFinite(time) || time <= newest) continue
+      newest = time
+      steering = node.kind === 'steering'
+    }
+    if (newest <= this.userMessageTime) return
+    this.userMessageTime = newest
+    this.interruptForNewMessage(steering)
+  }
+
+  /**
+   * Silence playback when the user's new message is delivered. The queue is
+   * emptied rather than paused, so the interrupted answer never resumes.
+   * @param {boolean} steering Whether the message was injected into the running
+   * turn: that turn then answers the new question, so only its already-queued
+   * speech is dropped. Otherwise a new turn supersedes the old one, and its
+   * remaining streaming text is suppressed too, or the next delta would start it
+   * talking again.
+   * @returns {void}
+   */
+  interruptForNewMessage(steering) {
     const interrupted = this.chat.partial?.turn
     // A sentence may sit in the queue while nothing is audible (the gap between
     // two items); that queued work still counts as speech to stop.
     const reading = this.speaker.busy || this.speaker.paused || this.speaker.items.length > 0
     if (!reading && this.deferred.length === 0) return
-    // A steered message makes the running turn answer the new question, so only
-    // its already-queued speech is dropped. A new turn supersedes the old one:
-    // its remaining streaming text is suppressed too, or the next delta would
-    // start it talking again.
     if (!steering && reading && Number.isFinite(interrupted)) this.suppressed.add(/** @type {number} */ (interrupted))
     this.deferred = []
     this.speaker.stop()
