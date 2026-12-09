@@ -1,6 +1,6 @@
 {
   "name": "dsh-lyrics-pa",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "Lyrics — a natural voice companion for DeepSeek Harness",
   "repository": {
