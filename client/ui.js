@@ -587,6 +587,10 @@ export function LyricsSettings(props) {
     const wanted = settings.language === 'auto' || settings.language === 'yue' ? 'zh' : settings.language
     return voice.lang.toLowerCase().startsWith(wanted)
   })
+  // The system voice is not echo-cancelled, so barge-in is forced off while it
+  // reads; the settings row shows that instead of silently ignoring the toggle.
+  const systemVoiceTts = settings.ttsEngine === 'system'
+    || (settings.ttsEngine === 'auto' && snap.status !== null && snap.status.tts?.deepseek?.available !== true)
   const onlineReason = snap.status?.tts?.deepseek?.reason
   const onlineState = snap.status === null
     ? '—'
@@ -676,9 +680,15 @@ export function LyricsSettings(props) {
       }, options(['low', 'medium', 'high'], (value) => translate(value === 'low' ? 'settings.low' : (value === 'high' ? 'settings.high' : 'settings.medium')))),
     ),
     h('label', { className: 'lyrics-field lyrics-check' },
-      h('input', { type: 'checkbox', checked: settings.bargeIn, onChange: (event) => update({ bargeIn: event.target.checked }) }),
+      h('input', {
+        type: 'checkbox',
+        checked: settings.bargeIn,
+        disabled: systemVoiceTts,
+        onChange: (event) => update({ bargeIn: event.target.checked }),
+      }),
       h('span', null, translate('settings.bargeIn')),
     ),
+    systemVoiceTts ? h('div', { className: 'lyrics-note' }, translate('settings.bargeInSystem')) : null,
     h('label', { className: 'lyrics-field lyrics-check' },
       h('input', { type: 'checkbox', checked: settings.handsFree, onChange: (event) => update({ handsFree: event.target.checked }) }),
       h('span', null, translate('settings.handsFree')),

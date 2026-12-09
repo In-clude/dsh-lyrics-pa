@@ -215,6 +215,7 @@ window.__ModuleLoader__.load({
           'settings.stream': '边生成边读',
           'settings.final': '只读最终回复',
           'settings.bargeIn': '允许插话打断',
+          'settings.bargeInSystem': '系统语音不经过浏览器的回声消除，朗读时无法区分你的声音和它自己的声音，所以这条通道不判定打断；回复会先读完。',
           'settings.sensitivity': '打断灵敏度',
           'settings.low': '低',
           'settings.medium': '中',
@@ -262,9 +263,11 @@ window.__ModuleLoader__.load({
           'error.tts': '朗读失败，已改用系统语音。',
           'error.noEngine': '没有可用的语音识别：请配置 DEEPSEEK_API_KEY，或启用本地语音输入。',
           'error.status': '无法读取语音服务状态。',
+          'error.modeOff': '语音模式没有完全关闭：提示词可能仍留在系统提示词里，重新开关一次即可。',
           'error.network': '网络连接失败',
           'error.auth': 'DeepSeek 凭据被拒绝',
           'notice.empty': '没听清，再说一次。',
+          'notice.echo': '这句听着像是我自己刚读完的尾音，已忽略。',
           'notice.queued': '已记下，这一步做完就回答你。',
           'notice.modeFallback': '语音模式提示词未生效，改用文本指令。',
           'notice.ttsBlocked': '浏览器阻止了自动播放，请点一下页面。',
@@ -325,6 +328,7 @@ window.__ModuleLoader__.load({
           'settings.stream': 'While generating',
           'settings.final': 'Final reply only',
           'settings.bargeIn': 'Allow interruptions',
+          'settings.bargeInSystem': 'The system voice bypasses the browser echo canceller, so its own playback cannot be told apart from your voice; interruption stays off on that channel and the reply finishes first.',
           'settings.sensitivity': 'Interrupt sensitivity',
           'settings.low': 'Low',
           'settings.medium': 'Medium',
@@ -372,9 +376,11 @@ window.__ModuleLoader__.load({
           'error.tts': 'Speech failed; falling back to the system voice.',
           'error.noEngine': 'No recognizer available: configure DEEPSEEK_API_KEY or enable local voice input.',
           'error.status': 'Cannot read the speech service status.',
+          'error.modeOff': 'Voice mode did not fully close: the guidance may still sit in the system prompt. Toggle voice mode once more.',
           'error.network': 'Network request failed',
           'error.auth': 'DeepSeek credential rejected',
           'notice.empty': 'I did not catch that; say it again.',
+          'notice.echo': 'That sounded like the tail of what I just read; ignored.',
           'notice.queued': 'Noted; I will answer as soon as this step finishes.',
           'notice.modeFallback': 'Voice prompt unavailable; using a text instruction instead.',
           'notice.ttsBlocked': 'The browser blocked autoplay; click the page once.',
@@ -1204,6 +1210,10 @@ window.__ModuleLoader__.load({
           const wanted = settings.language === 'auto' || settings.language === 'yue' ? 'zh' : settings.language
           return voice.lang.toLowerCase().startsWith(wanted)
         })
+        // The system voice is not echo-cancelled, so barge-in is forced off while it
+        // reads; the settings row shows that instead of silently ignoring the toggle.
+        const systemVoiceTts = settings.ttsEngine === 'system'
+          || (settings.ttsEngine === 'auto' && snap.status !== null && snap.status.tts?.deepseek?.available !== true)
         const onlineReason = snap.status?.tts?.deepseek?.reason
         const onlineState = snap.status === null
           ? '—'
@@ -1293,9 +1303,15 @@ window.__ModuleLoader__.load({
             }, options(['low', 'medium', 'high'], (value) => translate(value === 'low' ? 'settings.low' : (value === 'high' ? 'settings.high' : 'settings.medium')))),
           ),
           h('label', { className: 'lyrics-field lyrics-check' },
-            h('input', { type: 'checkbox', checked: settings.bargeIn, onChange: (event) => update({ bargeIn: event.target.checked }) }),
+            h('input', {
+              type: 'checkbox',
+              checked: settings.bargeIn,
+              disabled: systemVoiceTts,
+              onChange: (event) => update({ bargeIn: event.target.checked }),
+            }),
             h('span', null, translate('settings.bargeIn')),
           ),
+          systemVoiceTts ? h('div', { className: 'lyrics-note' }, translate('settings.bargeInSystem')) : null,
           h('label', { className: 'lyrics-field lyrics-check' },
             h('input', { type: 'checkbox', checked: settings.handsFree, onChange: (event) => update({ handsFree: event.target.checked }) }),
             h('span', null, translate('settings.handsFree')),
@@ -1673,6 +1689,35 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * Whether a transcript is just the ending of the line that was read aloud.
+       *
+       * The system voice has no echo canceller reference, so a capture that opens
+       * while its last syllables are still in the room transcribes as a suffix of the
+       * announcement. Punctuation and spacing vary between engines, so both sides are
+       * reduced to letters and digits first. A full repeat of the sentence is not a
+       * tail: that is the user talking.
+       * @param {unknown} text
+       * @param {unknown} spoken
+       * @returns {boolean}
+       */
+      function isSpokenTail(text, spoken) {
+        /** @param {unknown} value */
+        const strip = (value) => String(value ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
+        const said = strip(text)
+        const line = strip(spoken)
+        if (said.length < 4 || line.length === 0) return false
+        if (said.length >= line.length) return false
+        // A degraded tail often comes back with one or two extra leading characters
+        // (a captured "…是否突然多出一条" recognised as "你是否突然多出一条"), so a
+        // few offsets are tried before giving up.
+        for (let offset = 0; offset <= 3 && offset < said.length; offset += 1) {
+          const tail = said.slice(offset)
+          if (tail.length >= 4 && tail.length < line.length && line.endsWith(tail)) return true
+        }
+        return false
+      }
+
+      /**
        * Monotonic-ish millisecond clock for latency and level sampling.
        * @returns {number}
        */
@@ -1690,7 +1735,7 @@ window.__ModuleLoader__.load({
         return message === 'undefined' ? 'unknown' : /** @type {string} */ (message)
       }
 
-      Object.assign(exports, { clamp, DETAIL_SEPARATOR, speechPart, stripForSpeech, takeSpeech, isAcknowledgement, nowMs, errorText })
+      Object.assign(exports, { clamp, DETAIL_SEPARATOR, speechPart, stripForSpeech, takeSpeech, isAcknowledgement, isSpokenTail, nowMs, errorText })
     })
     modules.set('settings', (exports) => {
       // @ts-check
@@ -1832,7 +1877,7 @@ window.__ModuleLoader__.load({
 
       const { DICT } = __require('dict')
       const { chooseEngines } = __require('settings')
-      const { nowMs, clamp, stripForSpeech, speechPart, takeSpeech, isAcknowledgement } = __require('format')
+      const { nowMs, clamp, stripForSpeech, speechPart, takeSpeech, isAcknowledgement, isSpokenTail } = __require('format')
       const { VadState, Microphone, encodeWav, concatSamples, base64Of, rmsOf, median, resampleTo16k } = __require('audio')
       const { Speaker } = __require('speaker')
 
@@ -1854,6 +1899,29 @@ window.__ModuleLoader__.load({
       const MODE_KEY = 'dsh.lyrics.mode.'
       const MAX_SPOKEN_CHARS = 1500
       const HINT_MS = 4000
+      /**
+       * After the system voice stops, its own last syllables can still reach the
+       * microphone (no echo canceller reference for it, and `onend` fires before the
+       * speaker is really quiet). Capture starts at the stop, so the first window
+       * refuses to start an utterance at all, and the second only accepts energy far
+       * above the noise floor — the reply's tail reads as a user message otherwise.
+       */
+      const TAIL_MUTE_MS = 150
+      const TAIL_SOFT_MS = 600
+      const TAIL_SOFT_FACTOR = 6
+      /** An utterance opening this soon after playback stopped may be its tail. */
+      const TAIL_WINDOW_MS = 2500
+      /** Voiced audio shorter than this inside that window is the tail, not a turn. */
+      const TAIL_BRIEF_MS = 1500
+      /**
+       * `speechSynthesis` can report its end while seconds of audio are still queued
+       * on the device, so playback is not over when `onend` fires. Listening therefore
+       * waits for the room to actually fall quiet before arming the start gate.
+       */
+      const SETTLE_QUIET_FRAMES = 3
+      const SETTLE_MAX_MS = 1500
+      /** Longest pause in a turn that may hold the floor without a state update. */
+      const FLOOR_HOLD_MAX_MS = 6000
       const VOICE_FALLBACK = '（语音模式：分隔符之前用简短口语回答，不超过 100 个中文字符；单独一行的 --- 之后是细节，只显示、不朗读。）'
 
       /**
@@ -1912,6 +1980,17 @@ window.__ModuleLoader__.load({
           this.speechStartedAt = 0
           this.playbackBaseline = 0
           this.playbackStartedAt = 0
+          this.tailMuteUntil = 0
+          this.tailSoftUntil = 0
+          this.lastSpoken = ''
+          this.speechStoppedAt = 0
+          this.voiceAt = 0
+          this.holdFloor = false
+          /** @type {ReturnType<typeof setTimeout> | undefined} */
+          this.holdTimer = undefined
+          this.settling = false
+          this.settleQuiet = 0
+          this.settleUntil = 0
           this.bargeFrames = 0
           this.frameMs = 64
           this.mic = /** @type {Microphone | undefined} */ (undefined)
@@ -2021,7 +2100,10 @@ window.__ModuleLoader__.load({
             || this.phase === 'off' || this.phase === 'error' || this.phase === 'paused') return
           const pending = this.deferred
           this.deferred = []
-          for (const sentence of pending) this.speaker.enqueue(sentence)
+          for (const sentence of pending) {
+            this.lastSpoken = sentence
+            this.speaker.enqueue(sentence)
+          }
         }
 
         async enable() {
@@ -2063,19 +2145,45 @@ window.__ModuleLoader__.load({
         async disable() {
           this.enabled = false
           this.generation += 1
+          this.holdFloor = false
+          if (this.holdTimer !== undefined) {
+            clearTimeout(this.holdTimer)
+            this.holdTimer = undefined
+          }
           try { this.abort.abort() } catch (_unavailable) { /* noop */ }
           this.speaker.stop()
           await this.stopMicrophone()
           this.vad.reset(this.threshold())
-          this.clearModeMarker()
           this.spoken.clear()
           this.truncated.clear()
           this.suppressed.clear()
           this.deferred = []
           this.hint('')
           this.setPhase('off')
-          if (this.modeArmed) await this.actions.setVoiceMode(this.sessionId, false)
+          await this.releaseVoiceMode()
           this.modeArmed = false
+        }
+
+        /**
+         * Withdraw the host-side voice mode and keep the local marker honest.
+         *
+         * The marker is what lets the next page load clean up after an unclean exit,
+         * so it may only be dropped once the host actually reports the section gone.
+         * Dropping it first would strand an unreachable `/voice off` forever.
+         * @returns {Promise<void>}
+         */
+        async releaseVoiceMode() {
+          if (!this.modeArmed) {
+            this.clearModeMarker()
+            return
+          }
+          const result = await this.actions.setVoiceMode(this.sessionId, false)
+          this.modeArmed = false
+          if (result?.ok === false) {
+            void this.surface(this.t('error.modeOff'))
+            return
+          }
+          this.clearModeMarker()
         }
 
         /**
@@ -2085,15 +2193,18 @@ window.__ModuleLoader__.load({
          */
         fail(message) {
           this.enabled = false
+          this.holdFloor = false
+          if (this.holdTimer !== undefined) {
+            clearTimeout(this.holdTimer)
+            this.holdTimer = undefined
+          }
           this.error = ''
           this.hint('')
           this.setPhase('error')
           void this.surface(message)
           void this.stopMicrophone()
           this.vad.reset(this.threshold())
-          if (this.modeArmed) void this.actions.setVoiceMode(this.sessionId, false)
-          this.modeArmed = false
-          this.clearModeMarker()
+          void this.releaseVoiceMode()
         }
 
         /**
@@ -2199,8 +2310,9 @@ window.__ModuleLoader__.load({
           let stale = false
           try { stale = window.localStorage.getItem(MODE_KEY + this.sessionId) === '1' } catch (_unavailable) { stale = false }
           if (!stale) return
-          this.clearModeMarker()
-          await this.actions.setVoiceMode(this.sessionId, false)
+          const result = await this.actions.setVoiceMode(this.sessionId, false)
+          // Keep the marker on failure so the next mount retries the cleanup.
+          if (result?.ok !== false) this.clearModeMarker()
         }
 
         beginCalibration() {
@@ -2266,6 +2378,14 @@ window.__ModuleLoader__.load({
               this.noiseFloorValue = (this.noiseFloorValue ?? 0.008) * 0.995 + rms * 0.005
               this.vad.setThreshold(this.threshold())
             }
+            // The reset just moved to `listening`, so the reply's own tail is still in
+            // the room. The mute window is enough for a normal decay, but a voice that
+            // reports `onend` early keeps the tail at full level, and no energy factor
+            // can tell that from a person — the transcript guard in `finishUtterance`
+            // is what catches those.
+            if (stamp < this.tailMuteUntil) return
+            if (this.ringing(rms, stamp)) return
+            if (stamp < this.tailSoftUntil && rms <= this.threshold() * TAIL_SOFT_FACTOR) return
             const event = this.vad.push(rms, stamp, this.frameMs)
             if (event === 'start') this.beginUtterance(false)
             return
@@ -2273,6 +2393,7 @@ window.__ModuleLoader__.load({
 
           if (this.phase === 'speech') {
             this.utterance.push(samples)
+            if (rms > this.threshold()) this.voiceAt = stamp
             const event = this.vad.push(rms, stamp, this.frameMs)
             if (event === 'end') void this.finishUtterance()
           }
@@ -2286,6 +2407,15 @@ window.__ModuleLoader__.load({
          */
         detectBargeIn(rms, stamp) {
           if (!this.settings.bargeIn) return
+          // The system voice plays outside this page's audio graph, so the browser's
+          // echo canceller has no reference for it: the reply's own audio comes back
+          // through the microphone at full level and reads as a user interruption.
+          // Energy cannot separate the two, so barge-in stays off while the system
+          // voice reads — the reply finishes before capture listens again.
+          if (this.engines.tts === 'system') {
+            this.bargeFrames = 0
+            return
+          }
           const elapsed = stamp - this.playbackStartedAt
           if (elapsed < 250) {
             this.playbackBaseline = Math.max(this.playbackBaseline * 0.8, rms * 0.2)
@@ -2323,6 +2453,8 @@ window.__ModuleLoader__.load({
           this.vad.startedAt = nowMs()
           this.vad.silenceElapsed = 0
           this.speechStartedAt = nowMs()
+          this.voiceAt = 0
+          this.settling = false
           this.setPhase('speech')
         }
 
@@ -2360,6 +2492,19 @@ window.__ModuleLoader__.load({
             this.setPhase(this.speaker.paused ? 'speaking' : 'listening')
             if (this.speaker.paused) this.speaker.resume()
             return
+          }
+          // The system voice has no echo canceller, so a capture that opened while it
+          // was still audible is its own tail. Text alone is too brittle — a degraded
+          // tail comes back with homophones — so any brief capture that opens inside
+          // the window is dropped, and longer ones still need to read as that tail.
+          if (this.engines.tts === 'system' && this.speechStartedAt - this.speechStoppedAt < TAIL_WINDOW_MS) {
+            const voiced = this.voiceAt > 0 ? this.voiceAt - this.speechStartedAt : 0
+            if (voiced < TAIL_BRIEF_MS || isSpokenTail(value, this.lastSpoken)) {
+              this.hint(this.t('notice.echo'))
+              this.setPhase(this.speaker.paused ? 'speaking' : 'listening')
+              if (this.speaker.paused) this.speaker.resume()
+              return
+            }
           }
           if (isAcknowledgement(value) && wasPaused) {
             this.hint('')
@@ -2471,6 +2616,10 @@ window.__ModuleLoader__.load({
          */
         onSpeakerActive(active) {
           if (active) {
+            if (this.holdTimer !== undefined) {
+              clearTimeout(this.holdTimer)
+              this.holdTimer = undefined
+            }
             if (this.turnStartedAt > 0 && this.latency.firstSpeech === 0) {
               this.setLatency({ firstSpeech: Math.round(nowMs() - this.turnStartedAt) })
             }
@@ -2484,12 +2633,108 @@ window.__ModuleLoader__.load({
             this.setPhase('paused')
             return
           }
+          if (this.engines.tts === 'system') {
+            // The queue drains between streamed sentences, and a drain is not the end
+            // of the turn: listening now would let the last sentence's tail open a
+            // capture that cancels the rest of the reply. Hold the floor until the
+            // turn actually finishes; the tail gate arms when it does.
+            //
+            // Only `running` decides — a lingering `partial` after the last drain
+            // would otherwise hold the floor with no event left to release it.
+            if (this.running) {
+              this.holdFloor = true
+              this.watchHold()
+              return
+            }
+            this.armTail()
+            this.holdFloor = false
+          }
           if (this.settings.handsFree) {
             this.setPhase('listening')
             return
           }
           void this.stopMicrophone()
           this.setPhase('idle')
+        }
+
+        /**
+         * Close the post-playback start gate for the system voice.
+         * @returns {void}
+         */
+        armTail() {
+          const now = nowMs()
+          this.speechStoppedAt = now
+          this.tailMuteUntil = now + TAIL_MUTE_MS
+          this.tailSoftUntil = now + TAIL_SOFT_MS
+          this.settling = true
+          this.settleQuiet = 0
+          this.settleUntil = now + SETTLE_MAX_MS
+        }
+
+        /**
+         * Whether the room is still carrying the reply's audio.
+         *
+         * The system voice has no echo canceller reference and reports its end before
+         * the queued audio drains, so the microphone keeps hearing it for a while.
+         * Capture stays closed until a few consecutive quiet frames prove the room is
+         * silent (or the cap expires, in case the user started talking at once).
+         * @param {number} rms
+         * @param {number} stamp
+         * @returns {boolean} True while capture must stay closed.
+         */
+        ringing(rms, stamp) {
+          if (!this.settling) return false
+          if (stamp >= this.settleUntil) {
+            this.settling = false
+            return false
+          }
+          if (rms < this.threshold() * 1.5) {
+            this.settleQuiet += 1
+            if (this.settleQuiet >= SETTLE_QUIET_FRAMES) {
+              this.settling = false
+              return false
+            }
+            return true
+          }
+          this.settleQuiet = 0
+          return true
+        }
+
+        /**
+         * Hand the floor back once the held turn finishes and its queue is empty.
+         * @returns {void}
+         */
+        releaseFloor() {
+          if (!this.holdFloor || this.running || this.speaker.busy) return
+          this.holdFloor = false
+          if (this.holdTimer !== undefined) {
+            clearTimeout(this.holdTimer)
+            this.holdTimer = undefined
+          }
+          if (this.phase === 'speaking') {
+            this.armTail()
+            this.setPhase('listening')
+          }
+        }
+
+        /**
+         * Guard the held floor against a turn state that never reports its end.
+         *
+         * Every hold is released by `releaseFloor`, but that needs a run-state or
+         * chat update to fire. If one is missed the engine would stay in "speaking"
+         * with no microphone, so a one-shot watchdog takes the floor back after the
+         * longest plausible pause in a turn.
+         * @returns {void}
+         */
+        watchHold() {
+          if (this.holdTimer !== undefined) return
+          this.holdTimer = setTimeout(() => {
+            this.holdTimer = undefined
+            if (!this.holdFloor || this.speaker.busy || this.phase !== 'speaking') return
+            this.holdFloor = false
+            this.armTail()
+            this.setPhase('listening')
+          }, FLOOR_HOLD_MAX_MS)
         }
 
         /**
@@ -2517,6 +2762,9 @@ window.__ModuleLoader__.load({
          */
         applyChat(chat) {
           if (chat !== undefined) this.chat = chat
+          // A turn can finish without another queue drain, so release the held floor
+          // here as well instead of waiting for a speaking event that never comes.
+          this.releaseFloor()
         }
 
         /**
@@ -2638,6 +2886,7 @@ window.__ModuleLoader__.load({
             this.deferred.push(sentence)
             return
           }
+          this.lastSpoken = sentence
           this.speaker.enqueue(sentence)
         }
 
@@ -2662,7 +2911,10 @@ window.__ModuleLoader__.load({
           const changed = running !== this.running || pending !== this.pending
           this.running = running
           this.pending = pending
-          if (changed) this.emit()
+          if (changed) {
+            if (!running) this.releaseFloor()
+            this.emit()
+          }
         }
 
         /**
@@ -2827,11 +3079,7 @@ window.__ModuleLoader__.load({
           this.speaker.stop()
           if (this.previewSpeaker !== undefined) this.previewSpeaker.stop()
           await this.stopMicrophone()
-          this.clearModeMarker()
-          if (this.modeArmed) {
-            this.modeArmed = false
-            await this.actions.setVoiceMode(this.sessionId, false)
-          }
+          await this.releaseVoiceMode()
         }
       }
 

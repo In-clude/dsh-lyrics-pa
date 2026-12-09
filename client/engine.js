@@ -9,7 +9,7 @@
 
 import { DICT } from './dict.js'
 import { chooseEngines } from './settings.js'
-import { nowMs, clamp, stripForSpeech, speechPart, takeSpeech, isAcknowledgement } from './format.js'
+import { nowMs, clamp, stripForSpeech, speechPart, takeSpeech, isAcknowledgement, isSpokenTail } from './format.js'
 import { VadState, Microphone, encodeWav, concatSamples, base64Of, rmsOf, median, resampleTo16k } from './audio.js'
 import { Speaker } from './speaker.js'
 
@@ -31,6 +31,29 @@ import { Speaker } from './speaker.js'
 const MODE_KEY = 'dsh.lyrics.mode.'
 const MAX_SPOKEN_CHARS = 1500
 const HINT_MS = 4000
+/**
+ * After the system voice stops, its own last syllables can still reach the
+ * microphone (no echo canceller reference for it, and `onend` fires before the
+ * speaker is really quiet). Capture starts at the stop, so the first window
+ * refuses to start an utterance at all, and the second only accepts energy far
+ * above the noise floor — the reply's tail reads as a user message otherwise.
+ */
+const TAIL_MUTE_MS = 150
+const TAIL_SOFT_MS = 600
+const TAIL_SOFT_FACTOR = 6
+/** An utterance opening this soon after playback stopped may be its tail. */
+const TAIL_WINDOW_MS = 2500
+/** Voiced audio shorter than this inside that window is the tail, not a turn. */
+const TAIL_BRIEF_MS = 1500
+/**
+ * `speechSynthesis` can report its end while seconds of audio are still queued
+ * on the device, so playback is not over when `onend` fires. Listening therefore
+ * waits for the room to actually fall quiet before arming the start gate.
+ */
+const SETTLE_QUIET_FRAMES = 3
+const SETTLE_MAX_MS = 1500
+/** Longest pause in a turn that may hold the floor without a state update. */
+const FLOOR_HOLD_MAX_MS = 6000
 const VOICE_FALLBACK = '（语音模式：分隔符之前用简短口语回答，不超过 100 个中文字符；单独一行的 --- 之后是细节，只显示、不朗读。）'
 
 /**
@@ -89,6 +112,17 @@ export class VoiceEngine {
     this.speechStartedAt = 0
     this.playbackBaseline = 0
     this.playbackStartedAt = 0
+    this.tailMuteUntil = 0
+    this.tailSoftUntil = 0
+    this.lastSpoken = ''
+    this.speechStoppedAt = 0
+    this.voiceAt = 0
+    this.holdFloor = false
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    this.holdTimer = undefined
+    this.settling = false
+    this.settleQuiet = 0
+    this.settleUntil = 0
     this.bargeFrames = 0
     this.frameMs = 64
     this.mic = /** @type {Microphone | undefined} */ (undefined)
@@ -198,7 +232,10 @@ export class VoiceEngine {
       || this.phase === 'off' || this.phase === 'error' || this.phase === 'paused') return
     const pending = this.deferred
     this.deferred = []
-    for (const sentence of pending) this.speaker.enqueue(sentence)
+    for (const sentence of pending) {
+      this.lastSpoken = sentence
+      this.speaker.enqueue(sentence)
+    }
   }
 
   async enable() {
@@ -240,19 +277,45 @@ export class VoiceEngine {
   async disable() {
     this.enabled = false
     this.generation += 1
+    this.holdFloor = false
+    if (this.holdTimer !== undefined) {
+      clearTimeout(this.holdTimer)
+      this.holdTimer = undefined
+    }
     try { this.abort.abort() } catch (_unavailable) { /* noop */ }
     this.speaker.stop()
     await this.stopMicrophone()
     this.vad.reset(this.threshold())
-    this.clearModeMarker()
     this.spoken.clear()
     this.truncated.clear()
     this.suppressed.clear()
     this.deferred = []
     this.hint('')
     this.setPhase('off')
-    if (this.modeArmed) await this.actions.setVoiceMode(this.sessionId, false)
+    await this.releaseVoiceMode()
     this.modeArmed = false
+  }
+
+  /**
+   * Withdraw the host-side voice mode and keep the local marker honest.
+   *
+   * The marker is what lets the next page load clean up after an unclean exit,
+   * so it may only be dropped once the host actually reports the section gone.
+   * Dropping it first would strand an unreachable `/voice off` forever.
+   * @returns {Promise<void>}
+   */
+  async releaseVoiceMode() {
+    if (!this.modeArmed) {
+      this.clearModeMarker()
+      return
+    }
+    const result = await this.actions.setVoiceMode(this.sessionId, false)
+    this.modeArmed = false
+    if (result?.ok === false) {
+      void this.surface(this.t('error.modeOff'))
+      return
+    }
+    this.clearModeMarker()
   }
 
   /**
@@ -262,15 +325,18 @@ export class VoiceEngine {
    */
   fail(message) {
     this.enabled = false
+    this.holdFloor = false
+    if (this.holdTimer !== undefined) {
+      clearTimeout(this.holdTimer)
+      this.holdTimer = undefined
+    }
     this.error = ''
     this.hint('')
     this.setPhase('error')
     void this.surface(message)
     void this.stopMicrophone()
     this.vad.reset(this.threshold())
-    if (this.modeArmed) void this.actions.setVoiceMode(this.sessionId, false)
-    this.modeArmed = false
-    this.clearModeMarker()
+    void this.releaseVoiceMode()
   }
 
   /**
@@ -376,8 +442,9 @@ export class VoiceEngine {
     let stale = false
     try { stale = window.localStorage.getItem(MODE_KEY + this.sessionId) === '1' } catch (_unavailable) { stale = false }
     if (!stale) return
-    this.clearModeMarker()
-    await this.actions.setVoiceMode(this.sessionId, false)
+    const result = await this.actions.setVoiceMode(this.sessionId, false)
+    // Keep the marker on failure so the next mount retries the cleanup.
+    if (result?.ok !== false) this.clearModeMarker()
   }
 
   beginCalibration() {
@@ -443,6 +510,14 @@ export class VoiceEngine {
         this.noiseFloorValue = (this.noiseFloorValue ?? 0.008) * 0.995 + rms * 0.005
         this.vad.setThreshold(this.threshold())
       }
+      // The reset just moved to `listening`, so the reply's own tail is still in
+      // the room. The mute window is enough for a normal decay, but a voice that
+      // reports `onend` early keeps the tail at full level, and no energy factor
+      // can tell that from a person — the transcript guard in `finishUtterance`
+      // is what catches those.
+      if (stamp < this.tailMuteUntil) return
+      if (this.ringing(rms, stamp)) return
+      if (stamp < this.tailSoftUntil && rms <= this.threshold() * TAIL_SOFT_FACTOR) return
       const event = this.vad.push(rms, stamp, this.frameMs)
       if (event === 'start') this.beginUtterance(false)
       return
@@ -450,6 +525,7 @@ export class VoiceEngine {
 
     if (this.phase === 'speech') {
       this.utterance.push(samples)
+      if (rms > this.threshold()) this.voiceAt = stamp
       const event = this.vad.push(rms, stamp, this.frameMs)
       if (event === 'end') void this.finishUtterance()
     }
@@ -463,6 +539,15 @@ export class VoiceEngine {
    */
   detectBargeIn(rms, stamp) {
     if (!this.settings.bargeIn) return
+    // The system voice plays outside this page's audio graph, so the browser's
+    // echo canceller has no reference for it: the reply's own audio comes back
+    // through the microphone at full level and reads as a user interruption.
+    // Energy cannot separate the two, so barge-in stays off while the system
+    // voice reads — the reply finishes before capture listens again.
+    if (this.engines.tts === 'system') {
+      this.bargeFrames = 0
+      return
+    }
     const elapsed = stamp - this.playbackStartedAt
     if (elapsed < 250) {
       this.playbackBaseline = Math.max(this.playbackBaseline * 0.8, rms * 0.2)
@@ -500,6 +585,8 @@ export class VoiceEngine {
     this.vad.startedAt = nowMs()
     this.vad.silenceElapsed = 0
     this.speechStartedAt = nowMs()
+    this.voiceAt = 0
+    this.settling = false
     this.setPhase('speech')
   }
 
@@ -537,6 +624,19 @@ export class VoiceEngine {
       this.setPhase(this.speaker.paused ? 'speaking' : 'listening')
       if (this.speaker.paused) this.speaker.resume()
       return
+    }
+    // The system voice has no echo canceller, so a capture that opened while it
+    // was still audible is its own tail. Text alone is too brittle — a degraded
+    // tail comes back with homophones — so any brief capture that opens inside
+    // the window is dropped, and longer ones still need to read as that tail.
+    if (this.engines.tts === 'system' && this.speechStartedAt - this.speechStoppedAt < TAIL_WINDOW_MS) {
+      const voiced = this.voiceAt > 0 ? this.voiceAt - this.speechStartedAt : 0
+      if (voiced < TAIL_BRIEF_MS || isSpokenTail(value, this.lastSpoken)) {
+        this.hint(this.t('notice.echo'))
+        this.setPhase(this.speaker.paused ? 'speaking' : 'listening')
+        if (this.speaker.paused) this.speaker.resume()
+        return
+      }
     }
     if (isAcknowledgement(value) && wasPaused) {
       this.hint('')
@@ -648,6 +748,10 @@ export class VoiceEngine {
    */
   onSpeakerActive(active) {
     if (active) {
+      if (this.holdTimer !== undefined) {
+        clearTimeout(this.holdTimer)
+        this.holdTimer = undefined
+      }
       if (this.turnStartedAt > 0 && this.latency.firstSpeech === 0) {
         this.setLatency({ firstSpeech: Math.round(nowMs() - this.turnStartedAt) })
       }
@@ -661,12 +765,108 @@ export class VoiceEngine {
       this.setPhase('paused')
       return
     }
+    if (this.engines.tts === 'system') {
+      // The queue drains between streamed sentences, and a drain is not the end
+      // of the turn: listening now would let the last sentence's tail open a
+      // capture that cancels the rest of the reply. Hold the floor until the
+      // turn actually finishes; the tail gate arms when it does.
+      //
+      // Only `running` decides — a lingering `partial` after the last drain
+      // would otherwise hold the floor with no event left to release it.
+      if (this.running) {
+        this.holdFloor = true
+        this.watchHold()
+        return
+      }
+      this.armTail()
+      this.holdFloor = false
+    }
     if (this.settings.handsFree) {
       this.setPhase('listening')
       return
     }
     void this.stopMicrophone()
     this.setPhase('idle')
+  }
+
+  /**
+   * Close the post-playback start gate for the system voice.
+   * @returns {void}
+   */
+  armTail() {
+    const now = nowMs()
+    this.speechStoppedAt = now
+    this.tailMuteUntil = now + TAIL_MUTE_MS
+    this.tailSoftUntil = now + TAIL_SOFT_MS
+    this.settling = true
+    this.settleQuiet = 0
+    this.settleUntil = now + SETTLE_MAX_MS
+  }
+
+  /**
+   * Whether the room is still carrying the reply's audio.
+   *
+   * The system voice has no echo canceller reference and reports its end before
+   * the queued audio drains, so the microphone keeps hearing it for a while.
+   * Capture stays closed until a few consecutive quiet frames prove the room is
+   * silent (or the cap expires, in case the user started talking at once).
+   * @param {number} rms
+   * @param {number} stamp
+   * @returns {boolean} True while capture must stay closed.
+   */
+  ringing(rms, stamp) {
+    if (!this.settling) return false
+    if (stamp >= this.settleUntil) {
+      this.settling = false
+      return false
+    }
+    if (rms < this.threshold() * 1.5) {
+      this.settleQuiet += 1
+      if (this.settleQuiet >= SETTLE_QUIET_FRAMES) {
+        this.settling = false
+        return false
+      }
+      return true
+    }
+    this.settleQuiet = 0
+    return true
+  }
+
+  /**
+   * Hand the floor back once the held turn finishes and its queue is empty.
+   * @returns {void}
+   */
+  releaseFloor() {
+    if (!this.holdFloor || this.running || this.speaker.busy) return
+    this.holdFloor = false
+    if (this.holdTimer !== undefined) {
+      clearTimeout(this.holdTimer)
+      this.holdTimer = undefined
+    }
+    if (this.phase === 'speaking') {
+      this.armTail()
+      this.setPhase('listening')
+    }
+  }
+
+  /**
+   * Guard the held floor against a turn state that never reports its end.
+   *
+   * Every hold is released by `releaseFloor`, but that needs a run-state or
+   * chat update to fire. If one is missed the engine would stay in "speaking"
+   * with no microphone, so a one-shot watchdog takes the floor back after the
+   * longest plausible pause in a turn.
+   * @returns {void}
+   */
+  watchHold() {
+    if (this.holdTimer !== undefined) return
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = undefined
+      if (!this.holdFloor || this.speaker.busy || this.phase !== 'speaking') return
+      this.holdFloor = false
+      this.armTail()
+      this.setPhase('listening')
+    }, FLOOR_HOLD_MAX_MS)
   }
 
   /**
@@ -694,6 +894,9 @@ export class VoiceEngine {
    */
   applyChat(chat) {
     if (chat !== undefined) this.chat = chat
+    // A turn can finish without another queue drain, so release the held floor
+    // here as well instead of waiting for a speaking event that never comes.
+    this.releaseFloor()
   }
 
   /**
@@ -815,6 +1018,7 @@ export class VoiceEngine {
       this.deferred.push(sentence)
       return
     }
+    this.lastSpoken = sentence
     this.speaker.enqueue(sentence)
   }
 
@@ -839,7 +1043,10 @@ export class VoiceEngine {
     const changed = running !== this.running || pending !== this.pending
     this.running = running
     this.pending = pending
-    if (changed) this.emit()
+    if (changed) {
+      if (!running) this.releaseFloor()
+      this.emit()
+    }
   }
 
   /**
@@ -1004,10 +1211,6 @@ export class VoiceEngine {
     this.speaker.stop()
     if (this.previewSpeaker !== undefined) this.previewSpeaker.stop()
     await this.stopMicrophone()
-    this.clearModeMarker()
-    if (this.modeArmed) {
-      this.modeArmed = false
-      await this.actions.setVoiceMode(this.sessionId, false)
-    }
+    await this.releaseVoiceMode()
   }
 }

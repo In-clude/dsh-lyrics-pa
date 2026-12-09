@@ -319,3 +319,180 @@ test('coming back to the page restarts capture and leaves playback alone', async
   assert.equal(engine.snapshot().phase, 'speaking')
   assert.deepEqual(spoken, ['第一句回答。'])
 })
+
+test('a voice mode that refuses to close is surfaced, not swallowed', async () => {
+  const { engine } = harness()
+  engine.enabled = true
+  engine.modeArmed = true
+  engine.stopMicrophone = async () => {}
+  engine.actions = { ...engine.actions, setVoiceMode: async () => ({ ok: false, reason: 'command-failed' }) }
+  const seen = []
+  engine.surface = async (text) => { seen.push(text) }
+  await engine.disable()
+  assert.deepEqual(seen, ['error.modeOff'])
+})
+
+test('the system voice tail does not open an utterance after it stops', () => {
+  const { engine } = harness()
+  engine.engines = { asr: 'deepseek', tts: 'system' }
+  engine.needsCalibration = false
+  engine.setPhase('speaking')
+  engine.onSpeakerActive(false)
+  assert.equal(engine.snapshot().phase, 'listening')
+
+  const tail = new Float32Array(1024).fill(0.05)
+  engine.onFrame(tail, 16000)
+  engine.onFrame(tail, 16000)
+  assert.equal(engine.snapshot().phase, 'listening')
+  assert.equal(engine.utterance.length, 0)
+})
+
+test('a reply right after the system voice stops is still captured once the room falls quiet', async () => {
+  const { engine } = harness()
+  engine.engines = { asr: 'deepseek', tts: 'system' }
+  engine.needsCalibration = false
+  engine.setPhase('speaking')
+  engine.onSpeakerActive(false)
+
+  /** Feed frames spaced in real time, like the microphone does. */
+  const feed = async (value, count) => {
+    const frame = new Float32Array(1024).fill(value)
+    for (let index = 0; index < count; index += 1) {
+      engine.onFrame(frame, 16000)
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+  }
+
+  // Past the mute window the device is still draining audio: the settle gate
+  // keeps capture closed even though the level clears the start threshold.
+  await new Promise(resolve => setTimeout(resolve, 200))
+  await feed(0.2, 5)
+  assert.equal(engine.snapshot().phase, 'listening')
+
+  // Once the room is actually quiet the gate reopens and the reply is captured.
+  await feed(0, 4)
+  await feed(0.2, 2)
+  assert.equal(engine.snapshot().phase, 'speech')
+})
+
+test('a deepseek voice needs no tail window after it stops', () => {
+  const { engine } = harness()
+  engine.engines = { asr: 'deepseek', tts: 'deepseek' }
+  engine.needsCalibration = false
+  engine.setPhase('speaking')
+  engine.onSpeakerActive(false)
+  assert.equal(engine.snapshot().phase, 'listening')
+
+  const loud = new Float32Array(1024).fill(0.05)
+  engine.onFrame(loud, 16000)
+  engine.onFrame(loud, 16000)
+  assert.equal(engine.snapshot().phase, 'speech')
+})
+
+test('a capture that reads as the tail of the system voice never becomes a turn', async () => {
+  const { engine } = harness()
+  engine.engines = { asr: 'sensevoice', tts: 'system' }
+  engine.needsCalibration = false
+  const submitted = []
+  engine.submitText = text => { submitted.push(text) }
+  engine.actions.transcribeLocal = async () => ({ text: '1TB，337 元起。' })
+  engine.lastSpoken = '最便宜的是白牌 1TB，337 元起。'
+  engine.speechStoppedAt = 1000
+  engine.speechStartedAt = 1180
+  engine.utterance = [new Float32Array(1024).fill(0.1)]
+
+  await engine.finishUtterance()
+  assert.deepEqual(submitted, [])
+  assert.equal(engine.snapshot().phase, 'listening')
+  assert.equal(engine.snapshot().notice, 'notice.echo')
+})
+
+test('a real reply right after the system voice still becomes a turn', async () => {
+  const { engine } = harness()
+  engine.engines = { asr: 'sensevoice', tts: 'system' }
+  engine.needsCalibration = false
+  const submitted = []
+  engine.submitText = text => { submitted.push(text) }
+  engine.actions.transcribeLocal = async () => ({ text: '帮我查一下价格' })
+  engine.lastSpoken = '最便宜的是白牌 1TB，337 元起。'
+  engine.speechStoppedAt = 1000
+  engine.speechStartedAt = 1180
+  engine.voiceAt = 3580
+  engine.utterance = [new Float32Array(1024).fill(0.1)]
+
+  await engine.finishUtterance()
+  assert.deepEqual(submitted, ['帮我查一下价格'])
+})
+
+test('a brief garbled capture in the tail window is dropped even when the text does not match', async () => {
+  const { engine } = harness()
+  engine.engines = { asr: 'sensevoice', tts: 'system' }
+  engine.needsCalibration = false
+  const submitted = []
+  engine.submitText = text => { submitted.push(text) }
+  engine.actions.transcribeLocal = async () => ({ text: '限价好嗯' })
+  engine.lastSpoken = '最便宜的是白牌 1TB，337 元起。'
+  engine.speechStoppedAt = 1000
+  engine.speechStartedAt = 1180
+  engine.voiceAt = 1420
+  engine.utterance = [new Float32Array(1024).fill(0.1)]
+
+  await engine.finishUtterance()
+  assert.deepEqual(submitted, [])
+  assert.equal(engine.snapshot().notice, 'notice.echo')
+})
+
+test('a lingering partial after the turn ends never holds the floor', () => {
+  const { engine } = harness({ running: false })
+  engine.engines = { asr: 'sensevoice', tts: 'system' }
+  engine.needsCalibration = false
+  engine.applyChat({ partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: '我正在读。' }] }, nodes: [] })
+  engine.setPhase('speaking')
+
+  engine.onSpeakerActive(false)
+  assert.equal(engine.snapshot().phase, 'listening')
+})
+
+test('the system voice keeps the floor while the reply is still streaming', () => {
+  const { engine } = harness({ running: true })
+  engine.engines = { asr: 'sensevoice', tts: 'system' }
+  engine.needsCalibration = false
+  engine.setPhase('speaking')
+
+  // A streamed sentence drains the queue, but the turn continues: no listening.
+  engine.onSpeakerActive(false)
+  assert.equal(engine.snapshot().phase, 'speaking')
+
+  // The turn ends with nothing queued, so the floor comes back.
+  engine.onSession({ running: false, pending: 0 })
+  assert.equal(engine.snapshot().phase, 'listening')
+})
+
+test('the system voice lets its own playback finish instead of barging in', () => {
+  const { engine } = harness()
+  engine.engines = { asr: 'deepseek', tts: 'system' }
+  engine.settings = { ...engine.settings, bargeIn: true }
+  engine.setPhase('speaking')
+  engine.playbackStartedAt = -1000
+  engine.playbackBaseline = 0.001
+
+  const loud = new Float32Array(1024).fill(0.4)
+  for (let index = 0; index < 8; index += 1) engine.onFrame(loud, 16000)
+  assert.equal(engine.snapshot().phase, 'speaking')
+  assert.equal(engine.utterance.length, 0)
+  assert.equal(engine.speaker.paused, false)
+})
+
+test('a deepseek voice still yields to a real interruption', () => {
+  const { engine } = harness()
+  engine.engines = { asr: 'deepseek', tts: 'deepseek' }
+  engine.settings = { ...engine.settings, bargeIn: true }
+  engine.setPhase('speaking')
+  engine.playbackStartedAt = -1000
+  engine.playbackBaseline = 0.001
+
+  const loud = new Float32Array(1024).fill(0.4)
+  for (let index = 0; index < 3; index += 1) engine.onFrame(loud, 16000)
+  assert.equal(engine.snapshot().phase, 'speech')
+  assert.equal(engine.speaker.paused, true)
+})

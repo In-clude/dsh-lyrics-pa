@@ -180,6 +180,35 @@ export function isAcknowledgement(text) {
 }
 
 /**
+ * Whether a transcript is just the ending of the line that was read aloud.
+ *
+ * The system voice has no echo canceller reference, so a capture that opens
+ * while its last syllables are still in the room transcribes as a suffix of the
+ * announcement. Punctuation and spacing vary between engines, so both sides are
+ * reduced to letters and digits first. A full repeat of the sentence is not a
+ * tail: that is the user talking.
+ * @param {unknown} text
+ * @param {unknown} spoken
+ * @returns {boolean}
+ */
+export function isSpokenTail(text, spoken) {
+  /** @param {unknown} value */
+  const strip = (value) => String(value ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
+  const said = strip(text)
+  const line = strip(spoken)
+  if (said.length < 4 || line.length === 0) return false
+  if (said.length >= line.length) return false
+  // A degraded tail often comes back with one or two extra leading characters
+  // (a captured "…是否突然多出一条" recognised as "你是否突然多出一条"), so a
+  // few offsets are tried before giving up.
+  for (let offset = 0; offset <= 3 && offset < said.length; offset += 1) {
+    const tail = said.slice(offset)
+    if (tail.length >= 4 && tail.length < line.length && line.endsWith(tail)) return true
+  }
+  return false
+}
+
+/**
  * Monotonic-ish millisecond clock for latency and level sampling.
  * @returns {number}
  */

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { clamp, errorText, isAcknowledgement, speechPart, stripForSpeech, takeSpeech } from '../client/format.js'
+import { clamp, errorText, isAcknowledgement, isSpokenTail, speechPart, stripForSpeech, takeSpeech } from '../client/format.js'
 
 test('speechPart keeps the spoken part and drops everything after the --- separator', () => {
   assert.equal(speechPart('已经查好了。'), '已经查好了。')
@@ -92,6 +92,18 @@ test('takeSpeech keeps sentences within the maximum length', () => {
 test('acknowledgements are conservative', () => {
   for (const value of ['嗯', '嗯嗯', '好的', '对', '是的', 'ok', 'OK']) assert.equal(isAcknowledgement(value), true, value)
   for (const value of ['好的，开始吧', '不对', '嗯？', '行']) assert.equal(isAcknowledgement(value), false, value)
+})
+
+test('a transcript that is only the end of the spoken line is recognised as its tail', () => {
+  const spoken = '最便宜的是白牌 1TB，337 元起。'
+  assert.equal(isSpokenTail('1TB，337 元起。', spoken), true)
+  assert.equal(isSpokenTail('337元起', spoken), true)
+  assert.equal(isSpokenTail('二二七元起。', spoken), false)
+  assert.equal(isSpokenTail('帮我查一下价格', spoken), false)
+  // A full repeat is the user talking, not the tail of the announcement.
+  assert.equal(isSpokenTail(spoken, spoken), false)
+  assert.equal(isSpokenTail('起', spoken), false)
+  assert.equal(isSpokenTail('337 元起', ''), false)
 })
 
 test('clamp and errorText stay forgiving', () => {
