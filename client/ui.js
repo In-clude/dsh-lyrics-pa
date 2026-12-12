@@ -80,14 +80,16 @@ export function initialSnapshot() {
 }
 
 const STYLE = `
-  .lyrics-root { display: grid; grid-template-rows: 1fr; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); transition: grid-template-rows 220ms ease, opacity 180ms ease; }
+  .lyrics-root { display: grid; grid-template-rows: 1fr; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); min-width: 36px; transition: grid-template-rows 220ms ease, opacity 180ms ease; }
   .lyrics-root-inner { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; min-height: 0; overflow: hidden; transition: padding 220ms ease; }
   .lyrics-root[data-hidden="true"] { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
   .lyrics-root[data-hidden="true"] .lyrics-root-inner { padding-top: 0; padding-bottom: 0; }
-  .lyrics-bar { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+  .lyrics-bar { display: flex; align-items: center; gap: 8px; min-height: 26px; min-width: 0; }
   /* Keep the hit target exactly 28px: no outer ring or hover plate, or the
-     orb looks larger than the composer row after voice mode turns on. */
-  .lyrics-orb { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; cursor: pointer; transition: filter 180ms ease; }
+     orb looks larger than the composer row after voice mode turns on. The orb
+     never flexes, so a narrow composer truncates the copy around it instead of
+     squashing the artwork. */
+  .lyrics-orb { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; cursor: pointer; transition: filter 180ms ease; }
   .lyrics-orb:hover { filter: brightness(1.06); }
   .lyrics-orb:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
   .lyrics-orb-canvas { display: block; width: 100%; height: 100%; }
