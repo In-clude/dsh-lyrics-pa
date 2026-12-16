@@ -4,6 +4,8 @@
 
 A voice companion that feels like talking to a person. Turn it on once and it keeps listening: it answers as soon as you finish speaking, replies briefly and conversationally (at most 100 Chinese characters), and you can interrupt it at any time. Multi-step tasks you hand over go to background subagents while the foreground keeps talking with you.
 
+![Lyrics advanced mode view](pic/lyricspng.png)
+
 ## Install
 
 ```bash
