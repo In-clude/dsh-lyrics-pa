@@ -913,7 +913,7 @@ export class VoiceEngine {
 
   /**
    * Concatenate the text blocks of one assistant node.
-   * @param {ChatBlock[] | undefined} [blocks]
+   * @param {readonly ChatBlock[] | undefined} [blocks]
    * @returns {string}
    */
   assistantText(blocks) {

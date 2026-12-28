@@ -15,7 +15,7 @@ import * as React from 'react'
 import { DICT } from './dict.js'
 import { orbStateOf } from './orb.js'
 import { VoiceOrb } from './orbview.js'
-import { compactTranscript } from './transcript.js'
+import { compactTranscript, readVoiceChat } from './transcript.js'
 import { toggleVoice, useVoice } from './ui.js'
 
 /** @typedef {import('./types.js').EngineActions} EngineActions */
@@ -53,8 +53,8 @@ const STICK_SLACK_PX = 24
  */
 export function LyricsView(props) {
   const { useChat, useSession, sessionId, store } = props
-  const partial = useChat(snapshot => snapshot.legacy.partial)
-  const nodes = useChat(snapshot => snapshot.legacy.nodes)
+  const chatSnapshot = useChat(snapshot => snapshot)
+  const chat = React.useMemo(() => readVoiceChat(chatSnapshot), [chatSnapshot])
   const running = useSession(snapshot => snapshot.running)
   const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
   const blank = useSession(snapshot => snapshot.blank)
@@ -62,7 +62,7 @@ export function LyricsView(props) {
     (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
     [props.t],
   )
-  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
+  const { snap, engineRef } = useVoice(props, { ...chat, running, pending, blank })
 
   // Entering the view arms voice once, and only when the "start voice when
   // opening the view" setting is on. enable() and resume() are idempotent, so
@@ -93,7 +93,7 @@ export function LyricsView(props) {
     }
   }, [store, sessionId])
 
-  const entries = React.useMemo(() => compactTranscript(nodes, partial), [nodes, partial])
+  const entries = React.useMemo(() => compactTranscript(chat.nodes, chat.partial), [chat])
   const logRef = React.useRef(null)
   const stick = React.useRef(true)
   React.useEffect(() => {
@@ -112,18 +112,19 @@ export function LyricsView(props) {
   return h('div', {
     className: 'lyrics-view',
     'data-lyrics-view': '',
-    'data-conversation-composer-overlay': '',
   },
-  h('div', { className: 'lyrics-view-stage' },
-    h('button', {
-      type: 'button',
-      className: 'lyrics-view-orb',
-      'data-phase': phase,
-      'aria-pressed': active,
-      'aria-label': orbLabel,
-      title: orbLabel,
-      onClick: () => toggleVoice(engineRef, snap),
-    }, h(VoiceOrb, { size: 320, state: orbState, mood, level: snap.level })),
+  h('div', { className: 'lyrics-view-content' },
+    h('div', { className: 'lyrics-view-stage' },
+      h('button', {
+        type: 'button',
+        className: 'lyrics-view-orb',
+        'data-phase': phase,
+        'aria-pressed': active,
+        'aria-label': orbLabel,
+        title: orbLabel,
+        onClick: () => toggleVoice(engineRef, snap),
+      }, h(VoiceOrb, { size: 320, state: orbState, mood, level: snap.level })),
+    ),
     snap.error !== '' ? h('div', { className: 'lyrics-view-error', role: 'alert' }, snap.error) : null,
     h('div', {
       className: 'lyrics-view-log',

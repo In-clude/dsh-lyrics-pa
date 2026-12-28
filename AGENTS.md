@@ -6,7 +6,7 @@
 
 `dsh-lyrics` 是 DSH Web 的语音伙伴插件：一次开启后持续聆听、可插话打断、回答简短口语化，并把多步任务交给后台子代理。它复用 DeepSeek 官方 ASR/TTS，也可切本机 SenseVoice 与系统语音。
 
-DSH 安装版本：`0.2.2-rc.5`（`connection.fetch`、`settings.section`、`remote.commands` 等接口随版本可能变化）。
+DSH 安装版本：`0.4.0-rc.1`（`ChatSnapshot.order` / `nodes.get(key)`、`connection.fetch`、`settings.section`、`remote:<namespace>` 等接口随版本可能变化）。
 
 ## 目录
 

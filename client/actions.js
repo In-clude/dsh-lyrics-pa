@@ -26,11 +26,11 @@ export function createActions(ctx, store) {
   let speech
   /** @type {CommandsRemote | undefined} */
   let commands
-  ctx.inject(['remote.speech'], (scope) => {
+  ctx.inject(['remote:speech'], (scope) => {
     speech = scope.remote.speech
     scope.effect(() => () => { speech = undefined })
   })
-  ctx.inject(['remote.commands'], (scope) => {
+  ctx.inject(['remote:commands'], (scope) => {
     commands = scope.remote.commands
     scope.effect(() => () => { commands = undefined })
   })

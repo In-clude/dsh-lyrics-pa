@@ -111,26 +111,29 @@ export interface Snapshot {
   interrupted: boolean
 }
 
-/** One assistant block inside a chat node. */
+/** One text-bearing content block inside a voice chat node. */
 export interface ChatBlock {
   kind?: string
+  type?: string
   text?: string
 }
 
-/** One message node from the chat projection the engine reads. */
+/** One normalized message node from the chat projection the engine reads. */
 export interface ChatNode {
+  key?: string
   kind?: string
   turn: number
   step: number
-  blocks?: ChatBlock[]
   /** Host event time in epoch ms; user and steering messages carry it. */
   time?: number
+  content?: readonly ChatBlock[]
+  blocks?: readonly ChatBlock[]
 }
 
-/** The chat projection handed to the engine on every update. */
+/** The compact chat projection handed to the engine on every update. */
 export interface ChatSnapshot {
   partial?: ChatNode
-  nodes: ChatNode[]
+  nodes: readonly ChatNode[]
 }
 
 /** The observable state `createStore` holds. */

@@ -14,6 +14,7 @@ import { engineRegistry } from './registry.js'
 import { useStore } from './store.js'
 import { orbStateOf, ORB_STATES } from './orb.js'
 import { VoiceOrb } from './orbview.js'
+import { readVoiceChat } from './transcript.js'
 
 /** @typedef {import('./types.js').EngineActions} EngineActions */
 /** @typedef {import('./types.js').EngineStatus} EngineStatus */
@@ -131,8 +132,9 @@ const STYLE = `
   .lyrics-orb-stage-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--dsw-alias-label-primary); }
   .lyrics-orb-states { display: flex; flex-wrap: wrap; gap: 6px; }
   .lyrics-orb-state[data-active="true"] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
-  .lyrics-view { position: relative; display: block; box-sizing: border-box; height: 100%; min-height: 0; padding: 16px calc(var(--dsh-composer-side-clearance) + 16px) calc(var(--dsh-composer-height, 152px) + 16px); overflow: hidden; color: var(--dsw-alias-label-primary); }
-  .lyrics-view-stage { position: relative; display: flex; align-items: center; justify-content: center; height: 100%; min-height: 0; container-type: size; }
+  .lyrics-view { position: relative; display: flex; flex-direction: column; box-sizing: border-box; z-index: 1; flex: 1 1 0; min-height: 0; margin-block: 1px calc(-1 * var(--dsh-composer-height, 152px)); padding: 16px calc(var(--dsh-composer-side-clearance) + 16px) calc(var(--dsh-composer-height, 152px) + 16px); overflow: hidden; color: var(--dsw-alias-label-primary); }
+  .lyrics-view-content { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+  .lyrics-view-stage { position: relative; display: flex; flex: 1 1 0; align-items: center; justify-content: center; min-height: 0; container-type: size; }
   .lyrics-view-orb { display: block; flex: none; width: min(44cqh, 70cqw, 320px); height: min(44cqh, 70cqw, 320px); padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; cursor: pointer; transition: transform 180ms ease; }
   .lyrics-view-orb:hover { transform: scale(1.02); }
   .lyrics-view-orb:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 6px; }
@@ -275,8 +277,8 @@ export function toggleVoice(engineRef, snap) {
  */
 export function LyricsHeroButton(props) {
   const { useChat, useSession } = props
-  const partial = useChat(snapshot => snapshot.legacy.partial)
-  const nodes = useChat(snapshot => snapshot.legacy.nodes)
+  const chatSnapshot = useChat(snapshot => snapshot)
+  const chat = React.useMemo(() => readVoiceChat(chatSnapshot), [chatSnapshot])
   const running = useSession(snapshot => snapshot.running)
   const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
   const blank = useSession(snapshot => snapshot.blank)
@@ -284,7 +286,7 @@ export function LyricsHeroButton(props) {
     (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
     [props.t],
   )
-  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank }, { startScreen: true })
+  const { snap, engineRef } = useVoice(props, { ...chat, running, pending, blank }, { startScreen: true })
   const active = snap.enabled
   const phase = snap.phase
   const label = active ? translate('phase.' + phase) : translate('open')
@@ -402,8 +404,8 @@ export function LyricsPresence(props) {
  */
 function LyricsPresenceBody(props) {
   const { useChat, useSession } = props
-  const partial = useChat(snapshot => snapshot.legacy.partial)
-  const nodes = useChat(snapshot => snapshot.legacy.nodes)
+  const chatSnapshot = useChat(snapshot => snapshot)
+  const chat = React.useMemo(() => readVoiceChat(chatSnapshot), [chatSnapshot])
   const running = useSession(snapshot => snapshot.running)
   const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
   const blank = useSession(snapshot => snapshot.blank)
@@ -411,7 +413,7 @@ function LyricsPresenceBody(props) {
     (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
     [props.t],
   )
-  const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
+  const { snap, engineRef } = useVoice(props, { ...chat, running, pending, blank })
 
   const phase = snap.phase
   const active = snap.enabled

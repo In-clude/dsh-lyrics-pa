@@ -12,7 +12,7 @@ A voice companion that feels like talking to a person. Turn it on once and it ke
 dsh plugin add dsh-lyrics-pa
 ```
 
-Built for DSH `0.2.2-rc.5`; after installing, click the **Voice** sapphire orb below the composer.
+Built for DSH `0.4.0-rc.1`; after installing, click the **Voice** sapphire orb below the composer.
 
 ## Usage
 
@@ -99,11 +99,10 @@ npm run typecheck               # two tsc programs: client checkJs + host --noEm
 
 The host half is real TypeScript (`strict`); `index.js` is emitted by `tsc -p tsconfig.host.json` and stamped with a generated header. The client half is still JS + JSDoc (`allowJs` + `checkJs`, also `strict`). Run `npm install` once (`typescript` and `@types/node` are devDependencies only; runtime needs neither). `node --test` runs the type check first (`tests/typecheck.test.mjs` checks both tsconfig programs through the TypeScript compiler API), so a type error fails the suite; when dependencies are not installed, that test skips itself. The `/api/lyrics` response shapes live in `types/api.d.ts` and are shared by both halves; client-private shapes live in `client/types.d.ts`, and `react` is declared by the minimal `client/react.d.ts` rather than `@types/react`.
 
-Both build scripts use only Node built-ins (`node:vm` for syntax validation) and have no npm dependencies. The client build accepts only relative imports, the `react` module-table entry, and `export function / class / const`. The generated `index.js` has a single import, `import type` (already erased), and at runtime uses only the Node globals `fetch` / `FormData` / `Blob`. It targets DSH `0.2.2-rc.5` (`connection.fetch`, `systemPrompt.section`, `remote.commands`, and other experimental/internal interfaces may change between releases).
+Both build scripts use only Node built-ins (`node:vm` for syntax validation) and have no npm dependencies. The client build accepts only relative imports, the `react` module-table entry, and `export function / class / const`. The generated `index.js` has a single import, `import type` (already erased), and at runtime uses only the Node globals `fetch` / `FormData` / `Blob`. It targets DSH `0.4.0-rc.1` (Chat's `snapshot.order` / `nodes.get(key)`, `connection.fetch`, `systemPrompt.section`, `remote:commands`, and other experimental/internal interfaces may change between releases).
 
 CI (`.github/workflows/ci.yml`) runs the same build and test commands on every push to `main` and every pull request, and fails when `index.js` or `client.js` is out of date with its sources.
 
 ## License
 
 [MIT](LICENSE) © 2026 In-clude
-

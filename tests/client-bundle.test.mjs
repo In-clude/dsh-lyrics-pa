@@ -48,14 +48,18 @@ const fakeRequire = (name) => {
 function makeCtx() {
   const slots = []
   const locales = []
+  const injected = []
   const ctx = {
     effect: factory => factory(),
     on: () => () => {},
-    inject: (_names, callback) => callback({
-      effect: factory => factory(),
-      on: () => () => {},
-      remote: { speech: undefined, commands: undefined },
-    }),
+    inject: (names, callback) => {
+      injected.push(names)
+      return callback({
+        effect: factory => factory(),
+        on: () => () => {},
+        remote: { speech: undefined, commands: undefined },
+      })
+    },
     locale: {
       register: (ns, dict) => {
         locales.push([ns, dict])
@@ -70,7 +74,7 @@ function makeCtx() {
       },
     },
   }
-  return { ctx, slots, locales }
+  return { ctx, slots, locales, injected }
 }
 
 test('build emits one module-loader script with no ESM syntax left', () => {
@@ -89,7 +93,7 @@ test('the factory returns the plugin face without test hooks', () => {
 
 test('apply registers the dock, the settings section and its icon, the Lyrics view, and the locale', () => {
   const plugin = registration.factory(fakeRequire)
-  const { ctx, slots, locales } = makeCtx()
+  const { ctx, slots, locales, injected } = makeCtx()
   plugin.apply(ctx)
   assert.deepEqual(slots.map(({ options }) => [options.name, options.id, options.order]), [
     ['conversation.composer.dock', 'lyrics', 6],
@@ -102,6 +106,9 @@ test('apply registers the dock, the settings section and its icon, the Lyrics vi
   assert.equal(view?.options.label, 'Lyrics')
   assert.equal(typeof view?.Component, 'function')
   assert.deepEqual(locales.map(([ns, dict]) => [ns, Object.keys(dict).sort()]), [['lyrics', ['en', 'zh']]])
+  assert.deepEqual(injected.map(names => Array.from(names)), [['remote:speech'], ['remote:commands']])
+  assert.doesNotMatch(source, /snapshot\.legacy/)
+  assert.doesNotMatch(source, /data-conversation-composer-overlay/)
 })
 
 test('advanced mode off keeps the Lyrics view unregistered', () => {

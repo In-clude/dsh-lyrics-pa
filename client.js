@@ -420,11 +420,11 @@ window.__ModuleLoader__.load({
         let speech
         /** @type {CommandsRemote | undefined} */
         let commands
-        ctx.inject(['remote.speech'], (scope) => {
+        ctx.inject(['remote:speech'], (scope) => {
           speech = scope.remote.speech
           scope.effect(() => () => { speech = undefined })
         })
-        ctx.inject(['remote.commands'], (scope) => {
+        ctx.inject(['remote:commands'], (scope) => {
           commands = scope.remote.commands
           scope.effect(() => () => { commands = undefined })
         })
@@ -637,6 +637,7 @@ window.__ModuleLoader__.load({
       const { useStore } = __require('store')
       const { orbStateOf, ORB_STATES } = __require('orb')
       const { VoiceOrb } = __require('orbview')
+      const { readVoiceChat } = __require('transcript')
 
       /** @typedef {import('./types.js').EngineActions} EngineActions */
       /** @typedef {import('./types.js').EngineStatus} EngineStatus */
@@ -754,8 +755,9 @@ window.__ModuleLoader__.load({
         .lyrics-orb-stage-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--dsw-alias-label-primary); }
         .lyrics-orb-states { display: flex; flex-wrap: wrap; gap: 6px; }
         .lyrics-orb-state[data-active="true"] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
-        .lyrics-view { position: relative; display: block; box-sizing: border-box; height: 100%; min-height: 0; padding: 16px calc(var(--dsh-composer-side-clearance) + 16px) calc(var(--dsh-composer-height, 152px) + 16px); overflow: hidden; color: var(--dsw-alias-label-primary); }
-        .lyrics-view-stage { position: relative; display: flex; align-items: center; justify-content: center; height: 100%; min-height: 0; container-type: size; }
+        .lyrics-view { position: relative; display: flex; flex-direction: column; box-sizing: border-box; z-index: 1; flex: 1 1 0; min-height: 0; margin-block: 1px calc(-1 * var(--dsh-composer-height, 152px)); padding: 16px calc(var(--dsh-composer-side-clearance) + 16px) calc(var(--dsh-composer-height, 152px) + 16px); overflow: hidden; color: var(--dsw-alias-label-primary); }
+        .lyrics-view-content { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+        .lyrics-view-stage { position: relative; display: flex; flex: 1 1 0; align-items: center; justify-content: center; min-height: 0; container-type: size; }
         .lyrics-view-orb { display: block; flex: none; width: min(44cqh, 70cqw, 320px); height: min(44cqh, 70cqw, 320px); padding: 0; border: 0; border-radius: 50%; corner-shape: round; background: transparent; cursor: pointer; transition: transform 180ms ease; }
         .lyrics-view-orb:hover { transform: scale(1.02); }
         .lyrics-view-orb:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 6px; }
@@ -898,8 +900,8 @@ window.__ModuleLoader__.load({
        */
       function LyricsHeroButton(props) {
         const { useChat, useSession } = props
-        const partial = useChat(snapshot => snapshot.legacy.partial)
-        const nodes = useChat(snapshot => snapshot.legacy.nodes)
+        const chatSnapshot = useChat(snapshot => snapshot)
+        const chat = React.useMemo(() => readVoiceChat(chatSnapshot), [chatSnapshot])
         const running = useSession(snapshot => snapshot.running)
         const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
         const blank = useSession(snapshot => snapshot.blank)
@@ -907,7 +909,7 @@ window.__ModuleLoader__.load({
           (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
           [props.t],
         )
-        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank }, { startScreen: true })
+        const { snap, engineRef } = useVoice(props, { ...chat, running, pending, blank }, { startScreen: true })
         const active = snap.enabled
         const phase = snap.phase
         const label = active ? translate('phase.' + phase) : translate('open')
@@ -1025,8 +1027,8 @@ window.__ModuleLoader__.load({
        */
       function LyricsPresenceBody(props) {
         const { useChat, useSession } = props
-        const partial = useChat(snapshot => snapshot.legacy.partial)
-        const nodes = useChat(snapshot => snapshot.legacy.nodes)
+        const chatSnapshot = useChat(snapshot => snapshot)
+        const chat = React.useMemo(() => readVoiceChat(chatSnapshot), [chatSnapshot])
         const running = useSession(snapshot => snapshot.running)
         const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
         const blank = useSession(snapshot => snapshot.blank)
@@ -1034,7 +1036,7 @@ window.__ModuleLoader__.load({
           (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
           [props.t],
         )
-        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
+        const { snap, engineRef } = useVoice(props, { ...chat, running, pending, blank })
 
         const phase = snap.phase
         const active = snap.enabled
@@ -1375,7 +1377,7 @@ window.__ModuleLoader__.load({
       const { DICT } = __require('dict')
       const { orbStateOf } = __require('orb')
       const { VoiceOrb } = __require('orbview')
-      const { compactTranscript } = __require('transcript')
+      const { compactTranscript, readVoiceChat } = __require('transcript')
       const { toggleVoice, useVoice } = __require('ui')
 
       /** @typedef {import('./types.js').EngineActions} EngineActions */
@@ -1413,8 +1415,8 @@ window.__ModuleLoader__.load({
        */
       function LyricsView(props) {
         const { useChat, useSession, sessionId, store } = props
-        const partial = useChat(snapshot => snapshot.legacy.partial)
-        const nodes = useChat(snapshot => snapshot.legacy.nodes)
+        const chatSnapshot = useChat(snapshot => snapshot)
+        const chat = React.useMemo(() => readVoiceChat(chatSnapshot), [chatSnapshot])
         const running = useSession(snapshot => snapshot.running)
         const pending = useSession(snapshot => snapshot.pendingSubmissions.length)
         const blank = useSession(snapshot => snapshot.blank)
@@ -1422,7 +1424,7 @@ window.__ModuleLoader__.load({
           (/** @type {string} */ key) => (typeof props.t === 'function' ? props.t(key) : (DICT.zh[key] ?? key)),
           [props.t],
         )
-        const { snap, engineRef } = useVoice(props, { partial, nodes, running, pending, blank })
+        const { snap, engineRef } = useVoice(props, { ...chat, running, pending, blank })
 
         // Entering the view arms voice once, and only when the "start voice when
         // opening the view" setting is on. enable() and resume() are idempotent, so
@@ -1453,7 +1455,7 @@ window.__ModuleLoader__.load({
           }
         }, [store, sessionId])
 
-        const entries = React.useMemo(() => compactTranscript(nodes, partial), [nodes, partial])
+        const entries = React.useMemo(() => compactTranscript(chat.nodes, chat.partial), [chat])
         const logRef = React.useRef(null)
         const stick = React.useRef(true)
         React.useEffect(() => {
@@ -1472,18 +1474,19 @@ window.__ModuleLoader__.load({
         return h('div', {
           className: 'lyrics-view',
           'data-lyrics-view': '',
-          'data-conversation-composer-overlay': '',
         },
-        h('div', { className: 'lyrics-view-stage' },
-          h('button', {
-            type: 'button',
-            className: 'lyrics-view-orb',
-            'data-phase': phase,
-            'aria-pressed': active,
-            'aria-label': orbLabel,
-            title: orbLabel,
-            onClick: () => toggleVoice(engineRef, snap),
-          }, h(VoiceOrb, { size: 320, state: orbState, mood, level: snap.level })),
+        h('div', { className: 'lyrics-view-content' },
+          h('div', { className: 'lyrics-view-stage' },
+            h('button', {
+              type: 'button',
+              className: 'lyrics-view-orb',
+              'data-phase': phase,
+              'aria-pressed': active,
+              'aria-label': orbLabel,
+              title: orbLabel,
+              onClick: () => toggleVoice(engineRef, snap),
+            }, h(VoiceOrb, { size: 320, state: orbState, mood, level: snap.level })),
+          ),
           snap.error !== '' ? h('div', { className: 'lyrics-view-error', role: 'alert' }, snap.error) : null,
           h('div', {
             className: 'lyrics-view-log',
@@ -2783,7 +2786,7 @@ window.__ModuleLoader__.load({
 
         /**
          * Concatenate the text blocks of one assistant node.
-         * @param {ChatBlock[] | undefined} [blocks]
+         * @param {readonly ChatBlock[] | undefined} [blocks]
          * @returns {string}
          */
         assistantText(blocks) {
@@ -4145,13 +4148,34 @@ window.__ModuleLoader__.load({
 
       /** One text-bearing content block on a message. @typedef {{ kind?: string, type?: string, text?: string }} TranscriptBlock */
       /**
-       * The loose legacy Chat node shape the view reads: user messages carry `content`,
-       * assistant messages carry `blocks`.
-       * @typedef {object} TranscriptNode
+       * One DSH 0.4 keyed Chat node; only the fields this adapter reads are typed.
+       * @typedef {object} KeyedChatNode
+       * @property {string} [key]
        * @property {string} [kind]
+       * @property {{
+       *   status?: string,
+       *   turn?: number,
+       *   step?: number,
+       *   time?: number,
+       *   content?: readonly TranscriptBlock[],
+       *   blocks?: readonly TranscriptBlock[],
+       * }} [data]
+       * @property {{ turn?: { turn?: number } }} [location]
+       */
+      /** The visible order and keyed node store of a DSH 0.4 Chat snapshot. @typedef {{ order?: readonly string[], nodes?: { get?: (key: string) => KeyedChatNode | undefined } }} KeyedChatSnapshot */
+      /**
+       * The compact voice transcript shape: user messages carry `content`, assistant
+       * messages carry `blocks`, and the live assistant step is held separately.
+       * @typedef {object} TranscriptNode
+       * @property {string} [key]
+       * @property {string} [kind]
+       * @property {number} [turn]
+       * @property {number} [step]
+       * @property {number} [time]
        * @property {readonly TranscriptBlock[]} [content]
        * @property {readonly TranscriptBlock[]} [blocks]
        */
+      /** One normalized node with the turn coordinates the voice engine reads. @typedef {TranscriptNode & { turn: number, step: number }} VoiceChatNode */
       /** @typedef {'user' | 'assistant'} TranscriptRole */
       /**
        * One compact row: a human input or the shortest model reply for its turn.
@@ -4192,6 +4216,70 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * Read the owning turn number from a keyed Chat node's location, when present.
+       * @param {KeyedChatNode['location']} location
+       * @returns {number | undefined}
+       */
+      function locationTurn(location) {
+        const turn = location?.turn?.turn
+        return typeof turn === 'number' && Number.isFinite(turn) ? turn : undefined
+      }
+
+      /**
+       * Project the visible rows of DSH 0.4's keyed Chat snapshot into the compact
+       * voice transcript shape. Unordered, hidden, and process nodes are skipped;
+       * a running `assistant-step` becomes the live partial reply.
+       * @param {KeyedChatSnapshot | null | undefined} snapshot
+       * @returns {{ nodes: VoiceChatNode[], partial: VoiceChatNode | undefined }}
+       */
+      function readVoiceChat(snapshot) {
+        /** @type {VoiceChatNode[]} */
+        const nodes = []
+        /** @type {VoiceChatNode | undefined} */
+        let partial
+        if (snapshot === null || snapshot === undefined || typeof snapshot !== 'object') return { nodes, partial }
+        const order = Array.isArray(snapshot.order) ? snapshot.order : []
+        const store = snapshot.nodes
+        if (store === null || store === undefined || typeof store.get !== 'function') return { nodes, partial }
+
+        for (const key of order) {
+          if (typeof key !== 'string') continue
+          const node = store.get(key)
+          if (node === null || node === undefined || typeof node !== 'object') continue
+          const data = node.data
+          if (data === null || data === undefined || typeof data !== 'object') continue
+          const nodeKey = typeof node.key === 'string' ? node.key : key
+          if (node.kind === 'user' || node.kind === 'steering') {
+            /** @type {VoiceChatNode} */
+            const entry = {
+              key: nodeKey,
+              kind: node.kind,
+              turn: locationTurn(node.location) ?? 0,
+              step: 0,
+              content: data.content,
+            }
+            if (typeof data.time === 'number') entry.time = data.time
+            nodes.push(entry)
+            continue
+          }
+          if (node.kind !== 'assistant-step') continue
+          /** @type {VoiceChatNode} */
+          const entry = {
+            key: nodeKey,
+            kind: 'assistant',
+            turn: typeof data.turn === 'number' ? data.turn : 0,
+            step: typeof data.step === 'number' ? data.step : 0,
+            blocks: data.blocks,
+          }
+          if (typeof data.time === 'number') entry.time = data.time
+          if (data.status === 'running') partial = entry
+          else nodes.push(entry)
+        }
+
+        return { nodes, partial }
+      }
+
+      /**
        * Cut text to at most `max` Unicode code points, marking a cut with an ellipsis.
        * @param {string} text
        * @param {number} [max]
@@ -4224,7 +4312,7 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * Project the legacy Chat stream into the compact Lyrics record.
+       * Project the normalized voice Chat stream into the compact Lyrics record.
        *
        * Each human message opens a group; later assistant text in the same group
        * replaces earlier steps, so a turn with tools still contributes one final reply.
@@ -4292,7 +4380,7 @@ window.__ModuleLoader__.load({
         return entries
       }
 
-      Object.assign(exports, { MAX_REPLY_CHARS, clipText, userText, replyText, compactTranscript })
+      Object.assign(exports, { MAX_REPLY_CHARS, readVoiceChat, clipText, userText, replyText, compactTranscript })
     })
     modules.set('audio', (exports) => {
       // @ts-check

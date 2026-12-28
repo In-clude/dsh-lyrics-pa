@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { MAX_REPLY_CHARS, clipText, compactTranscript } from '../client/transcript.js'
+import { MAX_REPLY_CHARS, clipText, compactTranscript, readVoiceChat } from '../client/transcript.js'
 
 /** @param {readonly { role: string, text: string }[]} entries */
 const rows = entries => entries.map(entry => [entry.role, entry.text])
@@ -102,4 +102,78 @@ test('empty and process-only streams produce no rows', () => {
     { kind: 'assistant', blocks: [{ kind: 'reasoning', text: 'only thinking' }] },
     { kind: 'context', content: [{ type: 'text', text: 'ignored' }] },
   ], null), [])
+})
+
+test('readVoiceChat reads DSH 0.4 keyed nodes in visible order and skips process rows', () => {
+  const entries = [
+    ['u1', {
+      key: 'u1',
+      kind: 'user',
+      location: { kind: 'step', turn: { turn: 1 } },
+      data: { kind: 'user', time: 100, content: [{ type: 'text', text: 'question' }] },
+    }],
+    ['a1', {
+      key: 'a1',
+      kind: 'assistant-step',
+      data: {
+        status: 'settled',
+        turn: 1,
+        step: 1,
+        time: 200,
+        blocks: [{ kind: 'reasoning', text: 'hidden' }, { kind: 'text', text: 'settled answer' }],
+      },
+    }],
+    ['tool', { key: 'tool', kind: 'tool-call', data: { root: {} } }],
+    ['hidden', {
+      key: 'hidden',
+      kind: 'assistant-step',
+      data: { status: 'running', turn: 1, step: 2, blocks: [{ kind: 'text', text: 'not visible' }] },
+    }],
+  ]
+  const nodes = new Map(entries)
+  const chat = readVoiceChat({ order: ['u1', 'a1', 'tool'], nodes })
+
+  assert.equal(chat.partial, undefined)
+  assert.deepEqual(chat.nodes.map(node => [node.kind, node.turn, node.step]), [
+    ['user', 1, 0],
+    ['assistant', 1, 1],
+  ])
+  assert.equal(chat.nodes[0].time, 100)
+  assert.deepEqual(compactTranscript(chat.nodes, chat.partial).map(row => [row.role, row.text]), [
+    ['user', 'question'],
+    ['assistant', 'settled answer'],
+  ])
+})
+
+test('readVoiceChat turns a running assistant-step into the live partial reply', () => {
+  const entries = [
+    ['u1', {
+      key: 'u1',
+      kind: 'user',
+      location: { kind: 'step', turn: { turn: 2 } },
+      data: { kind: 'user', content: [{ type: 'text', text: 'next question' }] },
+    }],
+    ['a2', {
+      key: 'a2',
+      kind: 'assistant-step',
+      data: { status: 'running', turn: 2, step: 1, blocks: [{ kind: 'text', text: 'streaming now' }] },
+    }],
+  ]
+  const chat = readVoiceChat({ order: ['u1', 'a2'], nodes: new Map(entries) })
+
+  assert.deepEqual(chat.nodes.map(node => node.kind), ['user'])
+  assert.equal(chat.partial?.turn, 2)
+  assert.equal(chat.partial?.step, 1)
+  const rows = compactTranscript(chat.nodes, chat.partial)
+  assert.deepEqual(rows.map(row => [row.role, row.text]), [
+    ['user', 'next question'],
+    ['assistant', 'streaming now'],
+  ])
+  assert.equal(rows[1].streaming, true)
+})
+
+test('readVoiceChat tolerates empty or unavailable keyed snapshots', () => {
+  assert.deepEqual(readVoiceChat(undefined), { nodes: [], partial: undefined })
+  assert.deepEqual(readVoiceChat({}), { nodes: [], partial: undefined })
+  assert.deepEqual(readVoiceChat({ order: ['missing'], nodes: { get: () => undefined } }), { nodes: [], partial: undefined })
 })
